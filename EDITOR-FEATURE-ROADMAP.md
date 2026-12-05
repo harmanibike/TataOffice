@@ -19,7 +19,7 @@ This document separates working commands from planned work. A visible ribbon lab
 | Layout | Basic document block layout | Margins, orientation, page size, columns, page/section breaks |
 | References | — | Table of contents, footnotes/endnotes, citations |
 | Review | Find/replace | Comments, spelling, track changes |
-| View | Existing editor canvas and responsive toolbar placement | Zoom controls, page navigation, ruler, navigation pane, print-layout/web-layout modes |
+| View | A4-like width-constrained white canvas, compact Mobile View, Print Layout width mode, responsive toolbar placement, find/replace | True page pagination and page breaks, page numbers, configurable paper size/orientation/margins, ruler, navigation pane, print preview |
 
 ## Sheets
 
@@ -31,7 +31,7 @@ This document separates working commands from planned work. A visible ribbon lab
 | Data | — | Sort, filter, validation, remove duplicates, text-to-columns |
 | Review | Find/replace | Comments/notes, protect sheet/workbook |
 | View | Pinch zoom, sheet tabs, frozen header row and row gutter | Zoom slider, freeze panes controls, gridlines/headings toggles, split view |
-| History | Cell-edit Undo/Redo is being introduced and must pass CI before being called verified | Undo/Redo for row/column insertion, formatting, and other structural operations |
+| History | Cell-edit Undo/Redo implementation is included in the successful CI build | Undo/Redo for row/column insertion, formatting, and other structural operations |
 
 ## Slides
 
@@ -57,6 +57,7 @@ This document separates working commands from planned work. A visible ribbon lab
 ## Current verification boundary
 
 - Writer grouped toolbar patch: verified by GitHub Actions run [47478595481](https://github.com/harmanibike/TataOffice/actions/runs/47478595481).
+- Writer A4-like canvas, Mobile View / Print Layout width switch, top action bar additions, and native Share: verified by GitHub Actions run [47481379554](https://github.com/harmanibike/TataOffice/actions/runs/47481379554). This is not yet true paginated print layout.
 - Sheets grouped toolbar patch: verified by GitHub Actions run [47479215130](https://github.com/harmanibike/TataOffice/actions/runs/47479215130).
-- Sheets cell-edit Undo/Redo: implementation commit `82234d704bbdd2e710ec369ee3a9129be46a1061`; CI run [47480384644](https://github.com/harmanibike/TataOffice/actions/runs/47480384644) is the required compile validation. Do not treat it as build-verified until it succeeds.
+- Sheets cell-edit Undo/Redo: implementation commit `82234d704bbdd2e710ec369ee3a9129be46a1061`; included in the successful later build [47480686003](https://github.com/harmanibike/TataOffice/actions/runs/47480686003). History is limited to cell edits; structural changes and formatting are not yet included.
 - These CI checks prove source preparation and APK compilation, not physical tablet testing or complete Office-format compatibility.

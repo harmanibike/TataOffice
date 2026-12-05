@@ -929,7 +929,7 @@ old = '''            modifier = Modifier
 new = '''            modifier = Modifier
                 .widthIn(max = if (printLayout) 595.dp else Dp.Infinity)
                 .fillMaxSize()
-                .align(Alignment.CenterHorizontally)
+                .align(Alignment.TopCenter)
                 .background(if (colors.dark) colors.raised else Color.White)
                 .padding(horizontal = if (printLayout) 0.dp else 8.dp, vertical = 16.dp),
 '''

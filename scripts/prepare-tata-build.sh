@@ -188,3 +188,86 @@ grep -q '"Terbaru"' "$UPSTREAM/src/browser/FileBrowserScreen.kt"
 grep -q '"Pengaturan"' "$UPSTREAM/src/settings/SettingsScreen.kt"
 grep -q '"Tampilan"' "$UPSTREAM/src/settings/SettingsGroups.kt"
 echo "Applied Indonesian browser and settings labels."
+
+# Localize the primary editing toolbars and common spreadsheet controls.
+python3 - "$UPSTREAM/src/editors/word/WordEditorScreen.kt" "$UPSTREAM/src/shared/ui/GridEditorScreen.kt" "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+patches = {
+    "WordEditorScreen.kt": {
+        '"Document"': '"Dokumen"',
+        '"Undo"': '"Urungkan"',
+        '"Redo"': '"Ulangi"',
+        '"Bold"': '"Tebal"',
+        '"Italic"': '"Miring"',
+        '"Underline"': '"Garis bawah"',
+        '"Strikethrough"': '"Coret"',
+        '"Font size"': '"Ukuran huruf"',
+        '"Text colour"': '"Warna teks"',
+        '"Paragraph style"': '"Gaya paragraf"',
+        '"Alignment"': '"Perataan"',
+        '"Bullet list"': '"Daftar berpoin"',
+        '"Numbered list"': '"Daftar bernomor"',
+        '"Increase indent"': '"Tambah inden"',
+        '"Decrease indent"': '"Kurangi inden"',
+        '"Title"': '"Judul"',
+        '"Body"': '"Isi"',
+    },
+    "GridEditorScreen.kt": {
+        '"Unsaved changes"': '"Perubahan belum disimpan"',
+        '"Saved · on-device"': '"Tersimpan · di perangkat"',
+        '"Exported"': '"Berhasil diekspor"',
+        '"Export failed"': '"Ekspor gagal"',
+        '"Unknown error"': '"Kesalahan tidak diketahui"',
+        '"Save failed"': '"Gagal menyimpan"',
+        '"This file is read-only. Use Export to save a copy."': '"Berkas ini hanya dapat dibaca. Gunakan Ekspor untuk menyimpan salinan."',
+        '"Save"': '"Simpan"',
+        '"Export a copy"': '"Ekspor salinan"',
+        '"Empty cell"': '"Sel kosong"',
+        '"Insert row"': '"Sisipkan baris"',
+        '"Insert column"': '"Sisipkan kolom"',
+        '"Row"': '"Baris"',
+        '"Col"': '"Kolom"',
+        '"Sort"': '"Urutkan"',
+        '"Filter"': '"Filter"',
+    },
+    "PptEditorScreen.kt": {
+        '"Presentation"': '"Presentasi"',
+        '"Undo"': '"Urungkan"',
+        '"Redo"': '"Ulangi"',
+        '"Add slide"': '"Tambah slide"',
+        '"Add text"': '"Tambah teks"',
+        '"All slides"': '"Semua slide"',
+        '"Bold"': '"Tebal"',
+        '"Italic"': '"Miring"',
+        '"Underline"': '"Garis bawah"',
+        '"Font size"': '"Ukuran huruf"',
+        '"Font color"': '"Warna huruf"',
+        '"Paragraph alignment"': '"Perataan paragraf"',
+        '"Left"': '"Kiri"',
+        '"Center"': '"Tengah"',
+        '"Right"': '"Kanan"',
+        '"Justify"': '"Rata kiri-kanan"',
+        '"Top"': '"Atas"',
+        '"Middle"': '"Tengah"',
+        '"Bottom"': '"Bawah"',
+        '"Alignment"': '"Perataan"',
+        '"Paragraph"': '"Paragraf"',
+        '"Text in box"': '"Teks dalam kotak"',
+    },
+}
+
+for filename, replacements in patches.items():
+    path = next(Path(p) for p in sys.argv[1:] if Path(p).name == filename)
+    source = path.read_text()
+    for old, new in replacements.items():
+        count = source.count(old)
+        if count < 1:
+            raise SystemExit(f"{filename}: expected at least one {old}, found {count}")
+        source = source.replace(old, new)
+    path.write_text(source)
+
+print("Applied Indonesian editor toolbar labels.")
+PY
+

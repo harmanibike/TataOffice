@@ -617,3 +617,122 @@ grep -q 'private fun GridRibbonGroup' "$UPSTREAM/src/shared/ui/GridEditorScreen.
 grep -q 'GridRibbonGroup("Sisipkan")' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
 echo "Applied functional Sheets ribbon groups for wide workspaces."
 
+# Fifth increment: implement real cell-edit Undo/Redo in the spreadsheet ViewModel.
+# Structural operations are deliberately not wired to these history buttons yet.
+python3 - "$UPSTREAM/src/editors/excel/ExcelEditorViewModel.kt" "$UPSTREAM/src/editors/excel/ExcelEditorScreen.kt" "$UPSTREAM/src/shared/ui/GridEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+vm_path, screen_path, grid_path = map(Path, sys.argv[1:])
+vm = vm_path.read_text()
+
+anchor = "    private val edits = mutableMapOf<Triple<Int, Int, Int>, String>()"
+history = '''
+    private data class CellHistory(
+        val ref: CellRef,
+        val beforeValue: String,
+        val afterValue: String,
+        val beforeEdit: String?,
+        val beforeWasFormula: Boolean,
+    )
+
+    private val undoStack = ArrayDeque<CellHistory>()
+    private val redoStack = ArrayDeque<CellHistory>()
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    private fun updateHistoryFlags() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    private fun applyCellValue(ref: CellRef, value: String, editValue: String?, isFormula: Boolean) {
+        val row = sheetGrids.getOrNull(ref.sheet)?.getOrNull(ref.row) ?: return
+        if (ref.col !in row.indices) return
+        row[ref.col] = value
+        val key = Triple(ref.sheet, ref.row, ref.col)
+        if (editValue == null) edits.remove(key) else edits[key] = editValue
+        formulaCells.getOrNull(ref.sheet)?.let { cells ->
+            if (isFormula) cells.add(ref.row to ref.col) else cells.remove(ref.row to ref.col)
+        }
+        dirty = true
+    }
+
+    fun undo() {
+        val item = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(item)
+        applyCellValue(item.ref, item.beforeValue, item.beforeEdit, item.beforeWasFormula)
+        updateHistoryFlags()
+    }
+
+    fun redo() {
+        val item = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(item)
+        applyCellValue(item.ref, item.afterValue, item.afterValue, false)
+        updateHistoryFlags()
+    }
+'''
+if vm.count(anchor)!=1:
+    raise SystemExit("Excel ViewModel: edit map anchor not unique")
+vm=vm.replace(anchor,anchor+history,1)
+
+old_set='''    private fun setCell(ref: CellRef, value: String) {
+        val row = sheetGrids.getOrNull(ref.sheet)?.getOrNull(ref.row) ?: return
+        if (ref.col !in row.indices || row[ref.col] == value) return
+        row[ref.col] = value
+        edits[Triple(ref.sheet, ref.row, ref.col)] = value
+        formulaCells.getOrNull(ref.sheet)?.remove(ref.row to ref.col)
+        dirty = true
+    }'''
+new_set='''    private fun setCell(ref: CellRef, value: String) {
+        val row = sheetGrids.getOrNull(ref.sheet)?.getOrNull(ref.row) ?: return
+        if (ref.col !in row.indices || row[ref.col] == value) return
+        val key = Triple(ref.sheet, ref.row, ref.col)
+        val beforeValue = row[ref.col]
+        val beforeEdit = edits[key]
+        val beforeWasFormula = isFormula(ref)
+        undoStack.addLast(CellHistory(ref, beforeValue, value, beforeEdit, beforeWasFormula))
+        while (undoStack.size > 100) undoStack.removeFirst()
+        redoStack.clear()
+        applyCellValue(ref, value, value, false)
+        updateHistoryFlags()
+    }'''
+if vm.count(old_set)!=1:
+    raise SystemExit("Excel ViewModel: setCell implementation mismatch")
+vm=vm.replace(old_set,new_set,1)
+vm_path.write_text(vm)
+
+screen=screen_path.read_text()
+if "onUndo = vm::undo" not in screen:
+    marker="        onAddColumn = vm::addColumn,"
+    if screen.count(marker)!=1: raise SystemExit("Excel screen: cannot locate add-column callback")
+    screen=screen.replace(marker,marker+'''
+        onUndo = vm::undo,
+        canUndo = vm.canUndo,
+        onRedo = vm::redo,
+        canRedo = vm.canRedo,''',1)
+screen_path.write_text(screen)
+
+grid=grid_path.read_text()
+marker="    onAddColumn: () -> Unit,"
+if grid.count(marker)!=1: raise SystemExit("Grid screen: cannot locate add-column parameter")
+grid=grid.replace(marker,marker+'''
+    onUndo: () -> Unit = {},
+    canUndo: Boolean = false,
+    onRedo: () -> Unit = {},
+    canRedo: Boolean = false,''',1)
+grid=grid.replace('ToolbarButton(KernIcons.Undo, "Urungkan", onClick = {}, enabled = false)',
+                  'ToolbarButton(KernIcons.Undo, "Urungkan", onClick = onUndo, enabled = canUndo)')
+grid=grid.replace('ToolbarButton(KernIcons.Redo, "Ulangi", onClick = {}, enabled = false)',
+                  'ToolbarButton(KernIcons.Redo, "Ulangi", onClick = onRedo, enabled = canRedo)')
+grid_path.write_text(grid)
+PY
+
+grep -q 'fun undo()' "$UPSTREAM/src/editors/excel/ExcelEditorViewModel.kt"
+grep -q 'onUndo = vm::undo' "$UPSTREAM/src/editors/excel/ExcelEditorScreen.kt"
+grep -q 'onClick = onUndo, enabled = canUndo' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+echo "Implemented spreadsheet cell-edit Undo/Redo and connected ribbon actions."
+
+

@@ -375,40 +375,43 @@ echo "Applied width-adaptive Writer and Sheets command-strip placement."
 # actions on wide workspaces while preserving compact phone controls.
 python3 - "$UPSTREAM/src/shared/ui/KernComponents.kt" <<'PY'
 from pathlib import Path
-import re
 import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-if "import androidx.compose.ui.platform.LocalConfiguration" not in source:
-    match = re.search(r"(?m)^import androidx\\.compose\\.ui\\.graphics\\.Color\\s*$", source)
-    if not match:
-        raise SystemExit("KernComponents: cannot locate Color import")
-    source = source[:match.end()] + "\\nimport androidx.compose.ui.platform.LocalConfiguration" + source[match.end():]
+import_line = "import androidx.compose.ui.platform.LocalConfiguration"
+if import_line not in source:
+    lines = source.splitlines(keepends=True)
+    import_index = next((i for i, line in enumerate(lines) if line.startswith("import ")), None)
+    if import_index is None:
+        raise SystemExit("KernComponents: cannot locate Kotlin import section")
+    lines.insert(import_index, import_line + "\n")
+    source = "".join(lines)
 
 start = source.find("fun ToolbarButton(")
 end = source.find("/** A thin vertical separator", start)
 if start < 0 or end < 0:
     raise SystemExit("KernComponents: cannot locate ToolbarButton function")
 block = source[start:end]
+
+anchor = "    val colors = KernTheme.colors"
 if "val showToolbarLabels" not in block:
-    anchor = "    val colors = KernTheme.colors"
     if block.count(anchor) != 1:
         raise SystemExit("KernComponents: cannot locate toolbar color declaration")
     block = block.replace(
         anchor,
-        anchor + "\\n    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600"
-        + "\\n    val displayLabel = label ?: contentDescription?.takeIf { showToolbarLabels }",
+        anchor + "\n    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600"
+        + "\n    val displayLabel = label ?: contentDescription?.takeIf { showToolbarLabels }",
         1,
     )
+
 if "if (label != null)" in block:
     block = block.replace("if (label != null)", "if (displayLabel != null)", 1)
-elif "if (displayLabel != null)" not in block:
-    raise SystemExit("KernComponents: cannot locate optional label condition")
 if "Text(label," in block:
     block = block.replace("Text(label,", "Text(displayLabel,", 1)
-elif "Text(displayLabel," not in block:
-    raise SystemExit("KernComponents: cannot locate label text")
+if "if (displayLabel != null)" not in block or "Text(displayLabel," not in block:
+    raise SystemExit("KernComponents: could not update optional toolbar label")
+
 block = block.replace(
     ".padding(horizontal = if (label != null) 12.dp else 9.dp)",
     ".padding(horizontal = if (displayLabel != null) 12.dp else 9.dp)",
@@ -421,4 +424,3 @@ PY
 grep -q 'val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/shared/ui/KernComponents.kt"
 grep -q 'Text(displayLabel,' "$UPSTREAM/src/shared/ui/KernComponents.kt"
 echo "Applied tablet-readable labels to shared editor toolbar actions."
-

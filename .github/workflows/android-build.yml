@@ -2,7 +2,10 @@ name: TataOffice Android Debug APK
 
 on:
   push:
-    branches: [ "omnitext-import" ]
+    branches: [ "omnitext-import", "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
   workflow_dispatch:
 
 permissions:

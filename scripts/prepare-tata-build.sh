@@ -401,12 +401,12 @@ if "val showToolbarLabels" not in block:
     block = block.replace(
         anchor,
         anchor + "\n    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600"
-        + "\n    val displayLabel = label ?: contentDescription?.takeIf { showToolbarLabels }",
+        + "\n    val displayLabel = label ?: contentDescription?.takeIf { showToolbarLabels }.orEmpty()",
         1,
     )
 
 if "if (label != null)" in block:
-    block = block.replace("if (label != null)", "if (displayLabel != null)", 1)
+    block = block.replace("if (label != null)", "if (displayLabel.isNotEmpty())", 1)
 if "Text(label," in block:
     block = block.replace("Text(label,", "Text(displayLabel,", 1)
 if "if (displayLabel != null)" not in block or "Text(displayLabel," not in block:
@@ -414,7 +414,7 @@ if "if (displayLabel != null)" not in block or "Text(displayLabel," not in block
 
 block = block.replace(
     ".padding(horizontal = if (label != null) 12.dp else 9.dp)",
-    ".padding(horizontal = if (displayLabel != null) 12.dp else 9.dp)",
+    ".padding(horizontal = if (displayLabel.isNotEmpty()) 12.dp else 9.dp)",
     1,
 )
 source = source[:start] + block + source[end:]

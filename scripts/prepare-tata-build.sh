@@ -437,10 +437,12 @@ path = Path(sys.argv[1])
 source = path.read_text()
 import_line = "import androidx.compose.ui.platform.LocalConfiguration"
 if import_line not in source:
-    anchor = "import androidx.compose.ui.text.TextStyle\\n"
-    if source.count(anchor) != 1:
-        raise SystemExit("WordEditorScreen: cannot locate import insertion point")
-    source = source.replace(anchor, anchor + import_line + "\\n", 1)
+    lines = source.splitlines(keepends=True)
+    import_index = next((i for i, line in enumerate(lines) if line.startswith("import ")), None)
+    if import_index is None:
+        raise SystemExit("WordEditorScreen: cannot locate Kotlin import section")
+    lines.insert(import_index, import_line + "\\n")
+    source = "".join(lines)
 
 helper = '''
 /** A labeled command group on wide workspaces; a transparent pass-through on phones. */

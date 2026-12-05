@@ -369,3 +369,50 @@ grep -q 'val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600' "$
 grep -q 'bottomBar = { if (!wideWorkspace) toolbar?.invoke() }' "$UPSTREAM/src/shared/ui/EditorChrome.kt"
 grep -q 'if (wideWorkspace)' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
 echo "Applied width-adaptive Writer and Sheets command-strip placement."
+
+
+# Third adaptive-layout increment: tablet command strips show readable labels for
+# icon-only toolbar actions. Phone layouts remain compact and keep the existing
+# icon-first controls. This applies consistently to Writer, Sheets, Slides and
+# other screens that reuse ToolbarButton.
+python3 - "$UPSTREAM/src/shared/ui/KernComponents.kt" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+import_anchor = "import androidx.compose.ui.graphics.Color\\n"
+if "import androidx.compose.ui.platform.LocalConfiguration" not in source:
+    if source.count(import_anchor) != 1:
+        raise SystemExit("KernComponents: cannot locate import insertion point")
+    source = source.replace(
+        import_anchor,
+        import_anchor + "import androidx.compose.ui.platform.LocalConfiguration\\n",
+        1,
+    )
+
+start = source.find("fun ToolbarButton(")
+end = source.find("/** A thin vertical separator", start)
+if start < 0 or end < 0:
+    raise SystemExit("KernComponents: cannot locate ToolbarButton block")
+block = source[start:end]
+anchor = "    val colors = KernTheme.colors\\n"
+if block.count(anchor) != 1:
+    raise SystemExit("KernComponents: expected one ToolbarButton color declaration")
+block = block.replace(
+    anchor,
+    anchor + "    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600\\n"
+    + "    val resolvedLabel = label ?: contentDescription?.takeIf { showToolbarLabels }\\n",
+    1,
+)
+if block.count("if (label != null)") != 1 or block.count("Text(label,") != 1:
+    raise SystemExit("KernComponents: expected one toolbar label rendering block")
+block = block.replace("if (label != null)", "if (resolvedLabel != null)", 1)
+block = block.replace("Text(label,", "Text(resolvedLabel,", 1)
+source = source[:start] + block + source[end:]
+path.write_text(source)
+PY
+
+grep -q 'val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/shared/ui/KernComponents.kt"
+grep -q 'Text(resolvedLabel,' "$UPSTREAM/src/shared/ui/KernComponents.kt"
+echo "Applied tablet-readable labels to shared editor toolbar actions."

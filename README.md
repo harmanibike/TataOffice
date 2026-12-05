@@ -19,9 +19,9 @@ Tata Office is planned as one native Android office suite containing three edito
 
 The `mahay-native` branch contains the original Kotlin/Jetpack Compose starter and the earlier Mahay integration design.
 
-The `kern-native-evaluation` branch records a source audit of **Kern Android**, currently the leading single-project native candidate because it already has Word, spreadsheet, and PowerPoint editor screens in one offline Android app.
+The `kern-native-evaluation` branch records a source audit and pins **Kern Android** as a Git submodule at a reviewed upstream commit. Kern is the leading single-project native candidate because it already has Word, spreadsheet, and PowerPoint editor screens in one offline Android app.
 
-**Important:** Kern is licensed AGPL-3.0, is in early alpha, and has not yet been imported into Tata Office. Its APK/RAM footprint on the Redmi 14C is not verified. PowerPoint editing is also partial: some slide decorations are read-only. No combined Tata Office APK has been built.
+**Important:** Kern is licensed AGPL-3.0 and is in early alpha. The submodule pin is a reproducible source reference, not yet an integrated Tata Office build. Its APK/RAM footprint on the Redmi 14C is not verified. PowerPoint editing is also partial: some slide decorations are read-only. No combined Tata Office APK has been built.
 
 See:
 - [Native engine candidate audit](NATIVE-ENGINE-CANDIDATE-AUDIT.md)

@@ -1,0 +1,37 @@
+# Tata Office Adaptive UI — Source Integration Audit
+
+Date: 2026-12-05
+
+This audit checks the pinned Kern source used by the Tata Office CI build:
+`verycareful/kern-android` at `f3530e84337695b8fcd18280b4c621edc3febf0b`.
+
+## Confirmed integration points
+
+| Feature | Actual source file | Current structure | Adaptive work required |
+|---|---|---|---|
+| Writer | `src/editors/word/WordEditorScreen.kt` | `WordEditorScreen` passes `WordToolbar` to shared `EditorChrome`; page is rendered in `WordPage`. | Keep the current phone toolbar; add a width-aware tablet command ribbon and optional outline/format panes around the page. |
+| Sheets | `src/editors/excel/ExcelEditorScreen.kt` and `src/shared/ui/GridEditorScreen.kt` | Excel delegates to shared `GridEditorScreen`; grid, sheet tabs, cell reference/value bar, and bottom `EditorToolbar` are in one shared composable. | Add a width-aware desktop workspace in the shared grid screen so Excel does not fork its editing logic. Add formula/name bar and tablet command groups only when backed by real actions. |
+| Slides | `src/editors/pptx/PptEditorScreen.kt` | Uses `EditorChrome`; current phone/landscape decision is based on device orientation. Landscape moves controls to a side rail; thumbnails open in a sheet. | Replace orientation-only decision with available-window-width classes. At expanded widths, show a persistent slide thumbnail pane and contextual formatting area while preserving the existing canvas and selection model. |
+| Shared chrome | `src/shared/ui/EditorChrome.kt` | Shared title/save/export/find scaffold; optional toolbar is currently placed in the bottom bar. | Introduce a width-aware shell that can place phone controls compactly and expose a tablet top ribbon/title region without changing save/export callbacks. |
+
+## Important implementation observations
+
+1. The pinned upstream source has real Compose editor screens; the Tata starter `app/src/main/.../MainActivity.kt` is not the editor path used by the Kern build.
+2. Writer and Slides already route through `EditorChrome`, making it the first shared integration point.
+3. Sheets owns a separate Scaffold in `GridEditorScreen`; it must be adapted separately or refactored to reuse shared chrome. Do not assume a change to `EditorChrome` will change Sheets.
+4. Slides currently uses `LocalConfiguration.current.orientation` for its compact/landscape switch. This is insufficient for split-screen, foldables, and resizable windows.
+5. A tablet ribbon must not show placeholder buttons. Existing disabled Sort/Filter/Undo/Redo controls in Sheets must remain visibly unavailable or be omitted until functional.
+6. Do not change the pinned upstream revision, document parsing, editing ViewModels, persistence, export, or round-trip logic as part of the first layout-only change.
+
+## Implementation sequence
+
+1. Add a shared window-width classification based on actual available Compose constraints (compact / medium / expanded); avoid device-name and orientation-only checks.
+2. Adapt Writer's shared chrome first and verify phone behavior remains unchanged.
+3. Apply the same width classification to Sheets' independent Scaffold and create its tablet workspace without duplicating grid state.
+4. Replace Slides' orientation-only branching and add the tablet thumbnail/navigation pane.
+5. Build the exact Tata Office CI workflow and inspect build logs before claiming success.
+6. Test APK on a phone and a genuinely wide window/tablet; verify save, export, editing, selection, keyboard insets, and split-screen behavior.
+
+## Scope guard
+
+This audit is documentation only. It does not claim that adaptive UI code has been implemented or that a new APK contains tablet layouts. All source changes must be applied to the pinned Kern working tree used by CI, then validated by a successful build.

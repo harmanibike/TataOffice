@@ -409,7 +409,7 @@ if "if (label != null)" in block:
     block = block.replace("if (label != null)", "if (displayLabel.isNotEmpty())", 1)
 if "Text(label," in block:
     block = block.replace("Text(label,", "Text(displayLabel,", 1)
-if "if (displayLabel != null)" not in block or "Text(displayLabel," not in block:
+if "if (displayLabel.isNotEmpty())" not in block or "Text(displayLabel," not in block:
     raise SystemExit("KernComponents: could not update optional toolbar label")
 
 block = block.replace(

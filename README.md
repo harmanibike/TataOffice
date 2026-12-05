@@ -1,39 +1,44 @@
 # Tata Office
 
-Tata Office is planned as one native Android office suite containing three editors:
-
-- **Tata Writer** — Word documents
-- **Tata Sheets** — spreadsheets
-- **Tata Slides** — presentations
+Tata Office is a single-APK Android office suite project.
 
 ## Product direction
 
-- One Android APK and one app identity: `com.tata.office`
-- All three editors included; no separate editor APKs or runtime module downloads
-- Offline-first; no account or API required
-- Local document access
-- Minimum Android 8.0 (API 26)
-- Keep dependencies and memory use modest, especially on 4 GB RAM devices
+- **Tata Writer** — Word documents (DOCX)
+- **Tata Sheets** — spreadsheets (XLSX)
+- **Tata Slides** — presentations (PPTX)
+- Additional built-in tools planned: **Tata PDF** and **Tata Reader** (EPUB)
+- One Android app and package ID: `com.tata.office`
+- Offline-first, local files, no account and no API
+- Minimum Android API 26; prioritize modest memory use on 4 GB devices
 
-## Current engineering status
+## Current build status
 
-The `mahay-native` branch contains the original Kotlin/Jetpack Compose starter and the earlier Mahay integration design.
+The `kern-native-evaluation` branch now produces a **debug APK** from a pinned Kern Android source checkout. GitHub Actions completed `gradle assembleDebug` successfully on 2026-12-05 and uploaded the `tata-office-debug` artifact.
 
-The `kern-native-evaluation` branch records a source audit and pins **Kern Android** as a Git submodule at a reviewed upstream commit. Kern is the leading single-project native candidate because it already has Word, spreadsheet, and PowerPoint editor screens in one offline Android app.
+This is a successful build proof, not a finished product release. The APK is generated in CI from the pinned upstream submodule after a temporary branding step. The upstream source has **not** yet been vendored or forked into this repository, so editor changes are not yet maintained as Tata Office source changes.
 
-**Important:** Kern is licensed AGPL-3.0 and is in early alpha. The submodule pin is a reproducible source reference, not yet an integrated Tata Office build. Its APK/RAM footprint on the Redmi 14C is not verified. PowerPoint editing is also partial: some slide decorations are read-only. No combined Tata Office APK has been built.
+Build: [GitHub Actions run](https://github.com/harmanibike/TataOffice/actions/runs/47464914216)
 
-See:
-- [Native engine candidate audit](NATIVE-ENGINE-CANDIDATE-AUDIT.md)
-- [Previous single-APK architecture](SINGLE-APK-ARCHITECTURE.md)
-- [Previous native implementation plan](NATIVE-IMPLEMENTATION-PLAN.md)
+## Editor capability status
 
-## Branch safety
+- **Writer:** a native DOCX editing screen and formatting toolbar exist in the pinned source. Real-world DOCX round-trip compatibility still needs testing.
+- **Sheets:** a native XLSX grid editor, cell selection/editing, sheet selection and row/column operations exist. Formula coverage and XLSX round-trip still need testing.
+- **Slides:** a native PPTX editor exists, but editing is partial. Some object types and slide decorations are read-only or have limited preservation/editing support.
 
-- `main` is unchanged.
-- `mahay-native` is retained as the previous implementation path.
-- `kern-native-evaluation` is an isolated review branch.
+Do not treat this alpha engine as WPS-equivalent. PDF/EPUB packaging and compatibility are not validated in the current debug build.
 
-## Build status
+## Source and licensing
 
-The existing Tata Office starter can be built with JDK 17, but it does not yet contain working Word, Sheets, or Slides editors. The Kern source review is not a build result. No APK or device test is claimed.
+The current branch pins [Kern Android](https://github.com/verycareful/kern-android) as a Git submodule at commit `f3530e84337695b8fcd18280b4c621edc3febf0b`. Kern is licensed under AGPL-3.0. Preserve the license and notices and satisfy applicable corresponding-source obligations when distributing a derivative/combined build.
+
+The build script currently changes the installed application ID and visible app labels inside the CI workspace only. It does not change the Kotlin namespace or commit modifications to the upstream submodule.
+
+## Next engineering gates
+
+1. Decide and implement a maintainable source-integration strategy (fork or vendor/patched upstream source).
+2. Rebrand the actual app UI and assets, not only the launcher label.
+3. Validate DOCX, XLSX and PPTX open/edit/save/reopen behavior with representative files.
+4. Measure APK size, installed size, startup and RAM on the Redmi 14C (4 GB).
+5. Validate PDF and EPUB before claiming those features are included.
+6. Only then prepare a release-signed APK.

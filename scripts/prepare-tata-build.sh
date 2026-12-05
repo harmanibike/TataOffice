@@ -215,7 +215,7 @@ patches = {
         '"Body"': '"Isi"',
     },
     "GridEditorScreen.kt": {
-        '"Unsaved changes"': '"Perubahan belum disimpan"',
+        '"● Unsaved changes"': '"● Perubahan belum disimpan"',
         '"Saved · on-device"': '"Tersimpan · di perangkat"',
         '"Exported"': '"Berhasil diekspor"',
         '"Export failed"': '"Ekspor gagal"',

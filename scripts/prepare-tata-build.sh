@@ -43,6 +43,36 @@ for key in ("app_name", "browser_title"):
 strings.write_text(s)
 PY
 
+EDITOR_CHROME="$UPSTREAM/src/shared/ui/EditorChrome.kt"
+test -f "$EDITOR_CHROME"
+
+# Apply a small, deterministic Indonesian localization patch to shared editor
+# status and error messages. Fail closed if upstream text changes unexpectedly.
+python3 - "$EDITOR_CHROME" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+replacements = {
+    '"Saved · on-device"': '"Tersimpan · di perangkat"',
+    '"Exported"': '"Berhasil diekspor"',
+    '"Export failed"': '"Ekspor gagal"',
+    '"Unknown error"': '"Kesalahan tidak diketahui"',
+    '"Save failed"': '"Gagal menyimpan"',
+    '"This file is read-only. Use Export to save a copy."': '"Berkas ini hanya dapat dibaca. Gunakan Ekspor untuk menyimpan salinan."',
+}
+for old, new in replacements.items():
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"Expected exactly one occurrence of {old}, found {count}")
+    source = source.replace(old, new, 1)
+path.write_text(source)
+PY
+
+grep -q 'Tersimpan · di perangkat' "$EDITOR_CHROME"
+grep -q 'Berhasil diekspor' "$EDITOR_CHROME"
+
 grep -q 'applicationId = "com.tata.office"' "$GRADLE_FILE"
 grep -q '<string name="app_name">Tata Office</string>' "$STRINGS_FILE"
 grep -q '<string name="browser_title">Tata Office</string>' "$STRINGS_FILE"

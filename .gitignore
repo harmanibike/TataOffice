@@ -1,12 +1,57 @@
-*.iml
-.gradle/
-.idea/
-local.properties
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Env / local config
+.env
+.env.*
+!.env.example
+
+# Editor / OS cruft
 .DS_Store
-/build/
-**/build/
-captures/
-.externalNativeBuild/
-.cxx/
-*.jks
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Test / coverage
+coverage/
+.vitest/
+
+# Android signing secrets (never commit a keystore or its passwords)
 *.keystore
+*.jks
+keystore.properties
+android/keystore.properties
+
+# Generated svgedit editor assets (run scripts/copy-svgedit-assets.mjs)
+public/svgedit/
+
+# Generated SubtitlesOctopus (libass) worker assets (run scripts/copy-octopus-assets.mjs)
+public/octopus/
+public/libav/
+public/alac/
+
+# F-Droid source builds: upstream checkouts and intermediates
+scripts/fdroid/work/
+
+# Built Android artefacts (CI produces the real ones)
+*.aab
+*.apk
+
+# Local agent worktrees
+.claude/
+
+# The PDF engine build (scripts/build-craftbridge.sh)
+vendor/

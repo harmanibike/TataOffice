@@ -1,0 +1,8 @@
+New in this update:
+
+• Several songs or videos, a folder, or a playlist file (M3U, PLS, XSPF) play as one queue: next, previous, repeat, shuffle, and a list to jump around in
+• PDF: text boxes you add can be moved, images land where you are looking, and editing a block keeps its spacing
+• Spreadsheets: Delete clears cells, selected blocks can be dragged, European CSV numbers add up
+• UTF-16 files open as text, and OCR works on older phones
+
+Still offline unless you choose to share.

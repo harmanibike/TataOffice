@@ -1,0 +1,869 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --chrome: #fbfbfd;
+  --surface: #f1f2f4;
+  --surface-hover: #e8eaed;
+  --border: #e4e6eb;
+  --text: #1c1e21;
+  --muted: #6b7280;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --canvas: #ffffff;
+  --amber: #b45309;
+  --ok: #16a34a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+/* Dark palette: applied by OS preference unless the user forces light, and by
+   the manual dark override. The block is duplicated because a media query and
+   an attribute selector cannot share one rule in plain CSS. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1117;
+    --chrome: #161b22;
+    --surface: #21262d;
+    --surface-hover: #2b323b;
+    --border: #2d333b;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #6e7bff;
+    --accent-fg: #0b0e14;
+    --canvas: #282c34;
+    --amber: #e3a008;
+    --ok: #3fb950;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1117;
+  --chrome: #161b22;
+  --surface: #21262d;
+  --surface-hover: #2b323b;
+  --border: #2d333b;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #6e7bff;
+  --accent-fg: #0b0e14;
+  --canvas: #282c34;
+  --amber: #e3a008;
+  --ok: #3fb950;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* First-party editor libraries follow the app theme through their custom
+   properties (the documents themselves stay paper-white by design). */
+#app {
+  --rdoc-chrome: var(--chrome);
+  --rdoc-chrome2: var(--surface);
+  --rdoc-border: var(--border);
+  --rdoc-btn: var(--surface);
+  --rdoc-btn-border: var(--border);
+  --rdoc-text: var(--text);
+  --rdoc-muted: var(--muted);
+  --rdoc-accent: var(--accent);
+  /* richdoc uses --rdoc-canvas as a TEXT colour on its chrome (menus, dialogs, find,
+     assist), never as a background, so it must map to the text colour, not the editor
+     canvas: mapping it to --canvas painted chrome text the background colour (invisible). */
+  --rdoc-canvas: var(--text);
+  --rdoc-panel: var(--surface);
+  --sheetedit-bg: var(--bg);
+  --sheetedit-chrome: var(--chrome);
+  --sheetedit-chrome2: var(--surface);
+  --sheetedit-border: var(--border);
+  --sheetedit-btn: var(--surface);
+  --sheetedit-btn-hover: var(--surface-hover);
+  --sheetedit-btn-border: var(--border);
+  --sheetedit-text: var(--text);
+  --sheetedit-muted: var(--muted);
+  --sheetedit-accent: var(--accent);
+  --iv-chrome: var(--chrome);
+  --iv-bar-fg: var(--text);
+  --iv-btn: var(--surface);
+  --iv-btn-border: var(--border);
+  --iv-accent: var(--accent);
+  --sv-chrome: var(--chrome);
+  --sv-bar-fg: var(--text);
+  --sv-btn: var(--surface);
+  --sv-btn-border: var(--border);
+  --sv-accent: var(--accent);
+  --sv-bg: var(--surface);
+  /* The grey desk around Word pages. */
+  --rdoc-desk: var(--surface);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+#app { display: flex; flex-direction: column; height: 100%; position: relative; overflow: hidden; }
+
+/* Toolbar */
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  position: relative;
+  z-index: 2;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.015em;
+  user-select: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 8px;
+}
+.brand:hover { background: var(--surface); }
+.brand:focus-visible { outline: 2px solid var(--accent, #6e7bff); outline-offset: 1px; }
+.brand-mark {
+  width: 20px;
+  height: 20px;
+  display: block;
+  filter: drop-shadow(0 1px 3px rgba(79, 70, 229, 0.4));
+}
+.sep { width: 1px; height: 22px; background: var(--border); }
+.group { display: flex; align-items: center; gap: 6px; }
+.spacer { flex: 1; }
+
+.btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.04s;
+}
+.btn:hover { background: var(--surface-hover); }
+.btn:active { transform: translateY(1px); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.btn-primary:hover { background: var(--accent); filter: brightness(1.08); }
+/* Icon-only buttons: fixed size regardless of language (label is in title/aria-label). */
+.btn svg { display: block; width: 17px; height: 17px; }
+.btn.icon { padding: 6px 9px; }
+
+.doc { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#filename {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+/* Save-state dot: green when saved, orange when there are unsaved changes.
+   Tappable to show a tooltip (the old "(modified)" text was hard to see on phones). */
+.dirty {
+  width: 11px; height: 11px; flex: none; padding: 0; border: 0; border-radius: 50%;
+  background: var(--ok); cursor: pointer; box-shadow: 0 0 0 2px var(--chrome);
+}
+.dirty.is-modified { background: var(--amber); }
+.dirty:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Close: back to the start screen. Quieter than the toolbar buttons, it belongs to the file name. */
+.btn.icon.doc-close { flex: none; padding: 4px; border-color: transparent; background: transparent; color: var(--muted); }
+.btn.icon.doc-close:hover { color: var(--text); border-color: var(--border); }
+.btn.icon.doc-close svg { width: 15px; height: 15px; }
+.ot-tip {
+  position: fixed; z-index: 20; pointer-events: none; white-space: nowrap;
+  background: var(--text); color: var(--bg); font-size: 12px;
+  padding: 4px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.ot-tip[hidden] { display: none; }
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.field select {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 26px 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238b949e' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+.field select:hover { background-color: var(--surface-hover); }
+
+.pill {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Editor */
+#editor { flex: 1; min-height: 0; overflow: hidden; background: var(--canvas); }
+.cm-editor { height: 100%; }
+.cm-editor.cm-focused { outline: none; }
+
+/* Status bar */
+#status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  background: var(--chrome);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+/* display:flex beats the hidden attribute on its own, and the bar hides itself when
+   it has nothing to show (a video, say), so the picture gets the row back. */
+#status[hidden] { display: none; }
+body.ot-own-bar #status { display: none; }
+#status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The text editor's bar: it replaces the status message and the encoding button. */
+#status:has(.status-items) #status-text,
+#status:has(.status-items) .status-dot,
+#status:has(.status-items) #enc-btn { display: none; }
+.cm-wrap { height: 100%; display: flex; flex-direction: column; background: var(--canvas); }
+.cm-wrap > .cm-editor { flex: 1 1 auto; min-height: 0; height: auto; }
+.cm-statusbar { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.cm-statusbar-grow { flex: 1; }
+.cm-statusbar.is-fs {
+  flex: none; padding: 5px 14px; background: var(--chrome); border-top: 1px solid var(--border);
+  color: var(--muted); font-size: 11.5px;
+}
+.cm-statusbar-btn {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--text); cursor: pointer;
+}
+.cm-statusbar-btn:hover { background: var(--surface-hover); }
+.cm-statusbar-btn svg { width: 16px; height: 16px; display: block; }
+/* The text editor's find bar (codemirror-find.ts), in the app's colours in both themes. */
+.cm-wrap .cm-panels { background: var(--chrome); color: var(--text); font-size: 13px; }
+.cm-wrap .cm-panels.cm-panels-bottom { border-top: 1px solid var(--border); }
+.ot-find { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; font-family: system-ui, sans-serif; }
+.ot-find-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ot-find-row[hidden] { display: none; }
+.ot-find-replace { padding-left: 32px; }
+.ot-find-field {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 3px 0 8px;
+  background: var(--canvas); border: 1px solid var(--border); border-radius: 6px;
+}
+.ot-find-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ot-find-input {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: none;
+  background: transparent; color: var(--text); font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.ot-find-input::placeholder { color: var(--muted); font-family: system-ui, sans-serif; }
+.ot-find-input.is-invalid { color: #dc2626; }
+.ot-find-toggle {
+  flex: none; min-width: 24px; height: 22px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px;
+  background: none; color: var(--muted); font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer;
+}
+.ot-find-toggle:hover { background: var(--surface-hover); color: var(--text); }
+.ot-find-toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.ot-find-count {
+  flex: none; min-width: 5ch; padding: 0 4px; text-align: center; color: var(--muted);
+  font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ot-find-count.is-none { color: #dc2626; }
+.ot-find-btn {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer;
+}
+.ot-find-btn:hover { background: var(--surface-hover); }
+.ot-find-btn:focus-visible, .ot-find-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ot-find-btn svg { width: 16px; height: 16px; display: block; }
+.ot-find-expand svg { transition: transform .15s; }
+.ot-find-expand.is-open svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .ot-find-expand svg { transition: none; } }
+.cm-statusbar-pos {
+  font: inherit; color: var(--muted); background: none; border: 0; border-radius: 4px;
+  padding: 2px 4px; cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.cm-statusbar-pos:hover { color: var(--text); background: var(--surface-hover); }
+.cm-statusbar input[type=range] { width: 96px; margin: 0; accent-color: var(--accent); }
+.cm-statusbar-pct { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .cm-statusbar input[type=range] { width: 72px; }
+}
+/* View switcher: an eye button pinned bottom-right, always visible (desktop + mobile).
+   With two views a click toggles directly; with more it opens a popover. */
+.status-view {
+  display: flex; align-items: center; gap: 6px; flex: none;
+  font: inherit; font-size: 12px; color: var(--text);
+  padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); cursor: pointer; max-width: 45vw;
+}
+.status-view[hidden] { display: none; }
+.status-view:hover { background: var(--surface-hover); }
+.status-view svg { width: 15px; height: 15px; display: block; flex: none; }
+#view-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-pop {
+  position: fixed; z-index: 20; background: var(--chrome); border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  display: flex; flex-direction: column; min-width: 130px;
+}
+.view-pop[hidden] { display: none; }
+.view-pop button {
+  font: inherit; font-size: 13px; text-align: left; background: transparent; color: var(--text);
+  border: 0; border-radius: 5px; padding: 7px 11px; cursor: pointer;
+}
+.view-pop button:hover { background: var(--surface); }
+.view-pop button.is-current { color: var(--accent); font-weight: 600; }
+
+/* Side panel (tool UI: history, etc.) */
+.panel {
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  width: 400px; max-width: 92vw;
+  display: flex; flex-direction: column;
+  background: var(--chrome);
+  border-left: 1px solid var(--border);
+  box-shadow: -2px 0 10px rgba(0, 0, 0, 0.18);
+  /* Above the editors' own document chrome, which runs as high as 80 (richdoc's rulers,
+     sheetedit's frozen headers): a panel the ruler draws over is a panel with a strip of
+     someone else's UI across it. Below the app's modals (2000) and the editors' own dialogs
+     (1000), which should still come out on top of a side panel. */
+  z-index: 85;
+}
+.panel[hidden] { display: none; }
+.panel-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-bottom: 1px solid var(--border);
+}
+.panel-title { font-weight: 600; flex: 1; }
+#panel-close {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 7px; border-radius: 5px;
+}
+#panel-close:hover { background: var(--surface); color: var(--text); }
+.panel-body { flex: 1; overflow: auto; padding: 12px 14px; }
+
+/* Modal (New document) */
+.modal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  /* The app's own dialogs sit above everything the editor below can put on screen: its float
+     bars and menus (up to 80), its frozen-pane headers, and its own dialogs (1000). At 10 they
+     went under all of it, and a settings dialog with a cell toolbar across it is not a dialog. */
+  z-index: 2000;
+}
+.modal[hidden] { display: none; }
+.modal-card {
+  width: 320px; max-width: 92vw;
+  background: var(--chrome);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.32);
+}
+.modal-title { margin: 0 0 14px; font-size: 15px; }
+/* Filterable format picker (type to filter, choose from the dropdown below) */
+.combobox-label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--text); }
+.combobox { position: relative; margin-bottom: 18px; }
+.combobox input {
+  width: 100%; box-sizing: border-box; font: inherit; font-size: 13px;
+  padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--text);
+}
+.combobox-list {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20;
+  max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+  background: var(--chrome); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+.combobox-list[hidden] { display: none; }
+.combobox-list li { padding: 6px 9px; border-radius: 5px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.combobox-list li .opt-ext { color: var(--muted, #8b949e); font-size: 12px; margin-left: 6px; }
+.combobox-list li.active, .combobox-list li:hover { background: var(--accent, #6e7bff); color: #fff; }
+.combobox-list li.active .opt-ext, .combobox-list li:hover .opt-ext { color: #e8e8ff; }
+.combobox-empty { color: var(--muted, #8b949e); cursor: default; }
+#new-score-opts { margin-bottom: 12px; max-height: 50vh; overflow-y: auto; }
+#new-score-opts[hidden] { display: none; }
+#new-score-opts .combobox-label { margin-bottom: 0; }
+#new-format-opts .new-opt-select, #new-score-opts .new-opt-select {
+  width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; margin-bottom: 10px;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text);
+}
+.modal-field {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 18px; color: var(--text);
+}
+.modal-field input {
+  flex: 1;
+  font: inherit; font-size: 13px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+.modal-check { justify-content: flex-start; }
+.modal-check input { flex: 0 0 auto; width: auto; padding: 0; border: none; background: none; }
+.modal-hint { margin: -10px 0 16px; font-size: 12px; color: var(--muted, #8b949e); }
+.modal-text { margin: 0 0 14px; max-width: 46ch; line-height: 1.5; }
+.modal-field select {
+  flex: 1;
+  font: inherit; font-size: 13px;
+  padding: 6px 28px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238b949e' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Settings: an icon rail on the left, one pane at a time on the right. The dialog holds
+   three unrelated subjects (preferences, a relay server, the build), and one scroll of
+   them stacked meant the version number sat below a password field. */
+.settings-card { width: 560px; }
+.settings-body { display: flex; gap: 18px; margin-bottom: 18px; }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; flex: 0 0 132px; }
+.settings-tab {
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px; border: 1px solid transparent; border-radius: 8px;
+  font: inherit; font-size: 13px; text-align: left;
+  background: none; color: var(--muted, #8b949e); cursor: pointer;
+}
+.settings-tab svg { flex: none; width: 17px; height: 17px; }
+.settings-tab:hover { background: var(--surface); color: var(--text); }
+.settings-tab[aria-selected="true"] { background: var(--surface); border-color: var(--border); color: var(--text); }
+.settings-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A fixed height so switching panes does not resize the dialog under the pointer, and the
+   longest pane scrolls inside it rather than pushing the buttons off a short window. The
+   horizontal padding is not decoration: scrolling makes this a clipping box on both axes,
+   and a focused input's outline sits outside its border and was being sliced off. */
+.settings-panes { flex: 1; min-width: 0; height: min(330px, 56vh); overflow-y: auto; padding: 3px 4px; margin: -3px -4px; }
+.settings-pane[hidden] { display: none; }
+.settings-pane:focus-visible { outline: none; }
+.settings-pane > :last-child { margin-bottom: 0; }
+/* Label over control, unlike the wider dialogs: side by side in a 370px pane, every field
+   got a different input width, and a long label (German, French) squeezed its select. */
+.settings-pane .modal-field { flex-direction: column; align-items: stretch; gap: 5px; margin-bottom: 14px; }
+.settings-pane .modal-field > span { font-size: 12px; color: var(--muted, #8b949e); }
+/* The label text and its (i) on one line: the field is a column, so they need a row
+   of their own, and the text keeps its own element so applying a locale cannot wipe
+   the button out of it. */
+.settings-label { display: flex; align-items: center; }
+.settings-pane .modal-check { flex-direction: row; align-items: center; gap: 8px; }
+.settings-pane .modal-check > span { font-size: 13px; color: var(--text); }
+.settings-heading { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.settings-about-lead { margin: 0 0 16px; font-size: 13px; color: var(--text); }
+
+/* Long explanations behind an (i): they are worth having, and worth not reading four
+   times. The text stays in the markup (translated, and the button's title) and shows
+   in a popover on hover, on focus and on tap. */
+.settings-info {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: -3px;
+  width: 18px; height: 18px; margin-left: 5px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted, #8b949e); cursor: pointer;
+}
+.settings-info svg { width: 14px; height: 14px; }
+.settings-info:hover, .settings-info[aria-expanded="true"] { background: var(--surface); color: var(--text); }
+.settings-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-heading-row { display: flex; align-items: center; margin-bottom: 8px; }
+.settings-heading-row .settings-heading { margin-bottom: 0; }
+.settings-pane .settings-heading-row:not(:first-child) {
+  margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--border);
+}
+/* Fixed, not absolute: the pane it is anchored in scrolls and clips. */
+.settings-tip {
+  position: fixed; z-index: 2100; max-width: 260px;
+  padding: 8px 10px; border-radius: 8px;
+  background: var(--chrome); border: 1px solid var(--border); color: var(--text);
+  font-size: 12px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.settings-tip[hidden] { display: none; }
+
+/* The update check talks to the network, so it can take a few seconds with nothing else
+   moving. Indeterminate, because a service worker update reports no progress. */
+.settings-progress {
+  height: 3px; margin: 0 0 8px; border-radius: 2px; overflow: hidden; background: var(--surface);
+}
+.settings-progress[hidden] { display: none; }
+.settings-progress span {
+  display: block; width: 40%; height: 100%; border-radius: 2px;
+  background: var(--accent); animation: settings-progress 1.1s ease-in-out infinite;
+}
+@keyframes settings-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-progress span { animation: none; width: 100%; opacity: 0.6; }
+}
+/* Which build is running, and the way onto a newer one. Stacked rather than a row:
+   "Check for updates" is a long phrase in most languages and wraps badly beside a label. */
+.modal-version {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  margin-bottom: 10px; font-size: 12px; color: var(--muted, #8b949e);
+}
+.modal-version .btn { font-size: 12px; padding: 5px 10px; }
+.build-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+@media (max-width: 560px) {
+  .pill { display: none; }
+  /* Hide the Format / View group on phones: it overflows the toolbar off-screen. */
+  .field { display: none; }
+  #filename { max-width: 110px; }
+  /* With a document open its controls need the room more than the name does; the logo stays. */
+  #app:not(.ot-starting) .brand span { display: none; }
+  #toolbar { gap: 8px; }
+  /* No room for a rail beside the panes: the tabs become a row of icons above them. */
+  .settings-card { width: 320px; }
+  .settings-body { flex-direction: column; gap: 14px; }
+  .settings-nav { flex-direction: row; flex: none; }
+  .settings-tab { flex: 1; justify-content: center; gap: 6px; padding: 8px 4px; white-space: nowrap; }
+  .settings-panes { height: 42vh; }
+}
+
+/* Small phones (320-380px): tighter chrome so the save dot and the close button stay on screen. */
+@media (max-width: 380px) {
+  #toolbar { gap: 4px; padding: 8px; }
+  #toolbar .sep { display: none; }
+  #toolbar .group .btn.icon { padding: 6px; }
+}
+/* Narrow windows: the Format label gives way before the file name and close button do. */
+#toolbar > .field { min-width: 0; overflow: hidden; white-space: nowrap; flex-shrink: 100; }
+@media (max-width: 760px) { #reason { display: none; } }
+/* 320px with the slide editor's extra History and Collaborate buttons. */
+@media (max-width: 360px) {
+  #toolbar .group { gap: 2px; }
+  #toolbar .group .btn.icon { padding: 4px; }
+}
+
+/* Skip link: first tab stop, jumps focus to the editor; visible only when focused. */
+.skip-link {
+  position: fixed;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 13px;
+  text-decoration: none;
+  transition: top 0.12s;
+}
+.skip-link:focus { top: 8px; }
+#editor:focus { outline: none; } /* focused via the skip link; no ring around the whole editor */
+
+/* Visible keyboard focus for form controls and the remaining custom buttons. */
+input:focus-visible, select:focus-visible, textarea:focus-visible,
+.status-view:focus-visible, #panel-close:focus-visible, .view-pop button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* File drag-and-drop overlay: shown only while a file is dragged over the window. */
+.dropzone {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.3);
+}
+.dropzone.show { display: flex; }
+.dropzone-inner {
+  padding: 22px 30px;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: var(--chrome);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+/* Notification toast: an assertive aria-live region, kept in the DOM (announces on change). */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%) translateY(6px);
+  max-width: min(560px, 92vw);
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  font-size: 13px;
+  /* Above the app's dialogs (2000): what just happened is worth reading whatever is open. */
+  z-index: 2100;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.error { border-color: #e0484f; }
+.toast.warn { border-color: var(--amber); }
+
+/* A slow export (audio) says how far it is, where the toasts appear. */
+.ot-export-progress {
+  position: fixed;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  z-index: 2050;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+#filename { cursor: pointer; }
+#filename:hover { text-decoration: underline; }
+
+/* Command palette (Cmd/Ctrl+K) */
+.palette-card { width: min(520px, 92vw); padding: 10px; }
+.palette-input {
+  width: 100%; box-sizing: border-box; font: 15px/1.4 inherit; color: var(--text);
+  background: var(--canvas); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px;
+}
+.palette-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 46vh; overflow: auto; }
+.palette-list li {
+  display: flex; justify-content: space-between; gap: 12px; align-items: baseline;
+  padding: 7px 10px; border-radius: 6px; cursor: pointer; color: var(--text);
+}
+.palette-list li[aria-selected="true"], .palette-list li:hover { background: var(--accent-dim, rgba(110,123,255,0.18)); }
+.palette-hint { color: var(--muted); font-size: 12px; }
+.palette-none { color: var(--muted); padding: 10px; }
+
+/* Print / Save-as-PDF (Ctrl+P): drop the app chrome and let the editor surface flow
+   onto the page. Read-only previews (rich text, markdown, notebook, PDF) print best;
+   the code editor prints only what its virtualized viewport has rendered. */
+/* Holds a full rendering handed over by an editor that virtualizes; never shown on screen. */
+#printsheet { display: none; }
+
+@media print {
+  header, #status, #panel, .toast, .modal, #dropzone { display: none !important; }
+  /* Editor-owned chrome. These belong to the editor libraries rather than the app shell,
+     so the rules above miss them and they would print across the top of the first page. */
+  .docxedit-toolbar, .docxedit-findbar, .docxedit-rulerlayer, .docxedit-rulers,
+  .docxedit-bottombar, .docxedit-outline,
+  .sheetedit-toolbar, .subedit-toolbar { display: none !important; }
+  html, body, #app, #editor, #printsheet {
+    height: auto !important; min-height: 0 !important; overflow: visible !important;
+    background: #fff !important;
+  }
+  #app { position: static !important; }
+  #editor { flex: none !important; }
+  /* When a full rendering was handed over it replaces the live surface, which would
+     otherwise print its visible rows a second time, ahead of the real document. */
+  .printing-sheet #printsheet { display: block !important; }
+  .printing-sheet #editor { display: none !important; }
+  /* Pages handed over by the rich editor: on paper they are the page, so the card styling
+     that makes them look like sheets on a desk has to go. */
+  .print-pages .docxedit-page { box-shadow: none !important; margin: 0 !important; background: #fff !important; }
+  .print-pages .docxedit-pagecard { box-shadow: none !important; border: none !important; margin: 0 auto !important; }
+  /* A drawing prints as one picture of the marked area, sized to the page rather than to the
+     pane it was being viewed in. The picture is rendered at several times the screen size
+     for exactly this: told only to fit, it printed at its own pixel size in a corner of the
+     sheet. object-fit keeps the marked area's proportions while it fills the page. */
+  .ot-dxf-print { display: flex; align-items: center; justify-content: center; height: 100vh; }
+  .ot-dxf-print img { width: 100%; height: 100%; object-fit: contain; }
+  .print-text {
+    white-space: pre-wrap; word-break: break-word;
+    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #000; margin: 0;
+  }
+}
+
+/* Start screen: shown over the untouched blank document until the user opens, creates or types. */
+#editor { position: relative; }
+.ot-welcome {
+  position: absolute; inset: 0; z-index: 5; overflow: auto;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: clamp(24px, 7vh, 88px) 20px 32px;
+  background:
+    radial-gradient(1200px 520px at 50% -120px, color-mix(in srgb, var(--accent) 13%, transparent), transparent 70%),
+    var(--bg);
+}
+.ot-welcome[hidden] { display: none; }
+.ot-welcome-inner { width: 100%; max-width: 680px; display: flex; flex-direction: column; gap: 28px; }
+.ot-welcome-title { margin: 0; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 700; }
+.ot-welcome-lead { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: var(--muted); max-width: 52ch; }
+.ot-welcome-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ot-welcome-action {
+  display: flex; align-items: center; gap: 14px; text-align: left;
+  padding: 16px 18px; border-radius: 14px; cursor: pointer; font: inherit; color: var(--text);
+  background: var(--chrome); border: 1px solid var(--border); box-shadow: var(--shadow);
+  transition: border-color .15s, transform .08s, box-shadow .15s;
+}
+.ot-welcome-action:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 6px 22px rgba(0,0,0,.12); }
+.ot-welcome-action:active { transform: translateY(1px); }
+.ot-welcome-action-icon {
+  flex: none; width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--surface); color: var(--accent);
+}
+.ot-welcome-action.primary .ot-welcome-action-icon { background: var(--accent); color: var(--accent-fg); }
+.ot-welcome-action-icon svg { width: 22px; height: 22px; }
+.ot-welcome-action-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ot-welcome-action-label { font-size: 15px; font-weight: 600; }
+.ot-welcome-action-hint { font-size: 12.5px; color: var(--muted); }
+.ot-welcome-subhead { margin: 0 0 -16px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.ot-welcome-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; }
+.ot-welcome-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  padding: 12px; border-radius: 12px; cursor: pointer; font: inherit; color: var(--text); text-align: left;
+  background: var(--chrome); border: 1px solid var(--border);
+  transition: border-color .15s, background .15s;
+}
+.ot-welcome-tile:hover { border-color: var(--tint); background: color-mix(in srgb, var(--tint) 7%, var(--chrome)); }
+.ot-welcome-tile-badge {
+  font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em;
+  padding: 6px 7px; border-radius: 6px; color: #fff; background: var(--tint);
+}
+.ot-welcome-tile-label { font-size: 13px; font-weight: 500; }
+.ot-welcome-action:focus-visible, .ot-welcome-tile:focus-visible, .ot-welcome-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ot-welcome-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  padding-top: 18px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
+}
+.ot-welcome-note { display: inline-flex; align-items: center; gap: 7px; }
+.ot-welcome-note svg { width: 14px; height: 14px; flex: none; color: var(--ok); }
+.ot-welcome-links { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.ot-welcome-link { font: inherit; color: var(--text); background: none; border: 0; padding: 5px 8px; border-radius: 7px; cursor: pointer; }
+.ot-welcome-link:hover { background: var(--surface); }
+.ot-welcome-link kbd {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 5px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+}
+.ot-welcome-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--chrome); }
+.ot-welcome-recent-item { display: flex; align-items: center; }
+.ot-welcome-recent-item + .ot-welcome-recent-item { border-top: 1px solid var(--border); }
+.ot-welcome-recent-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  font: inherit; color: var(--text); text-align: left; background: none; border: 0; cursor: pointer;
+}
+.ot-welcome-recent-open:hover { background: var(--surface); }
+.ot-welcome-recent-open .ot-welcome-tile-badge { min-width: 44px; text-align: center; }
+.ot-welcome-recent-text { display: flex; flex-direction: column; min-width: 0; }
+.ot-welcome-recent-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ot-welcome-recent-when { font-size: 12px; color: var(--muted); }
+.ot-welcome-recent-forget {
+  flex: none; width: 34px; height: 34px; margin-right: 8px; border-radius: 8px; border: 0; background: none;
+  color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.ot-welcome-recent-forget:hover { background: var(--surface); color: var(--text); }
+.ot-welcome-recent-open:focus-visible, .ot-welcome-recent-forget:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 520px) {
+  .ot-welcome { padding-top: 22px; }
+  .ot-welcome-inner { gap: 22px; }
+  .ot-welcome-quick { grid-template-columns: repeat(2, 1fr); }
+  .ot-welcome-tile:last-child:nth-child(odd) { grid-column: 1 / -1; } /* no lone half-width tile */
+}
+@media print { .ot-welcome { display: none !important; } }
+/* A touch screen has no keyboard to press the shortcuts on. */
+@media (pointer: coarse) {
+  .ot-welcome-shortcut, .ot-welcome-link kbd { display: none; }
+}
+/* On the start screen there is no document: keep the brand (Settings), drop what acts on a document. */
+#app.ot-starting #toolbar .sep,
+#app.ot-starting #toolbar .group,
+#app.ot-starting #toolbar .doc,
+#app.ot-starting #toolbar .field,
+#app.ot-starting #reason,
+#app.ot-starting #status { display: none !important; }
+#app.ot-starting #toolbar { min-height: 48px; } /* same height as with its buttons, so opening a file does not shift the page */
+
+/* Opening indicator: over the editor area while a document is being read. */
+.ot-loading {
+  position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--muted); font-size: 13px;
+}
+.ot-loading-spinner {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent);
+  animation: ot-spin 0.8s linear infinite;
+}
+.ot-loading-label { max-width: 80%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes ot-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ot-loading-spinner { animation-duration: 2.4s; } }
+@media print { .ot-loading { display: none !important; } }
+
+/* A score that cannot be read says why instead of an empty pane. */
+.ot-score-msg { padding: 24px; color: var(--muted); }
+
+#new-score-opts .new-opt-select { margin-bottom: 0; }
+
+/* Dark document pages (a setting, only while the app is dark): the page's (and its rulers') lightness is
+   inverted with its hues kept, as Okular's dark mode does, softened to a dark grey page with
+   light grey text; pictures get the exact reverse filter, so they show as they are. */
+@media screen {
+  :root[data-doc-canvas="dark"] .docxedit-page,
+  :root[data-doc-canvas="dark"] :is(.docxedit-ruler, .docxedit-tabtype),
+  :root[data-doc-canvas="dark"] .ot-pc-slot canvas { filter: invert(1) hue-rotate(180deg) contrast(0.86); }
+  :root[data-doc-canvas="dark"] .docxedit-page :is(img, video, canvas) { filter: contrast(1.163) hue-rotate(180deg) invert(1); }
+  :root[data-doc-canvas="dark"] .docxedit-page { box-shadow: none; }
+}
+
+/* An encrypted workbook whose password dialog was cancelled. */
+.ot-sheet-locked {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  height: 100%; padding: 24px; box-sizing: border-box; text-align: center; color: var(--text);
+}
+.ot-sheet-locked p { margin: 0; }

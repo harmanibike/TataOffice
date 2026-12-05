@@ -1,0 +1,373 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+// Platform helpers. On the web isNative() is false, so every web code path stays
+// exactly as before; the native branches only run inside the Android/iOS app.
+
+export function isNative(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+// Native "Open with": the FileOpener plugin (android/.../FileOpenerPlugin.java) copies the
+// file the OS handed us (a content:// URI the WebView itself cannot read) into the app cache
+// and reports where. We pull that via getPendingFile() on startup and on resume (a pull model
+// avoids the race where an onNewIntent fires before JS has a listener), then fetch it as a
+// Blob so it takes the same streaming path a dropped file does.
+//
+// It used to come across as base64 in the bridge message. That cannot carry a video: the file
+// is held in memory whole, a third larger encoded, as one JSON string - and when it failed the
+// app opened an empty document, with nothing said about the file that had been asked for.
+interface OpenedPayload {
+  name?: string;
+  mime?: string;
+  /** An http URL the WebView can fetch, pointing at the staged copy. */
+  url?: string;
+  size?: number;
+  /** The content:// URI, kept to write back and to reopen later. Absent with no write grant. */
+  uri?: string;
+  /** One identity per file, whichever URI the provider handed out. */
+  key?: string;
+  writable?: boolean;
+  /** True when the grant outlives this run, so the file is worth a recent-list entry. */
+  persisted?: boolean;
+  /** Several files shared at once, described and not yet copied. */
+  files?: NativeDoc[];
+}
+
+/** A document the OS offered, described without having been copied: it is staged when it plays. */
+export interface NativeDoc {
+  uri: string;
+  name: string;
+  mime?: string;
+  size?: number;
+}
+interface FileOpenerPlugin {
+  getPendingFile(): Promise<OpenedPayload>;
+  pickDocument(): Promise<OpenedPayload>;
+  pickDocuments(): Promise<{ files?: NativeDoc[] }>;
+  pickFolder(): Promise<{ files?: NativeDoc[]; name?: string }>;
+  stageDocument(options: { uri: string }): Promise<OpenedPayload>;
+  createDocument(options: { name: string; mime: string }): Promise<OpenedPayload>;
+  reopenDocument(options: { uri: string }): Promise<OpenedPayload>;
+  writeDocument(options: { uri: string; path: string }): Promise<void>;
+  deleteDocument(options: { uri: string }): Promise<void>;
+  forgetDocument(options: { uri: string }): Promise<void>;
+}
+const FileOpener = registerPlugin<FileOpenerPlugin>("FileOpener");
+
+interface SecretPlugin {
+  setSecure(o: { value: boolean }): Promise<void>;
+  copy(o: { text: string; seconds: number }): Promise<void>;
+}
+const Secret = registerPlugin<SecretPlugin>("Secret");
+
+/** Blocks screenshots and the recent-apps picture while secrets are on screen (Android app only). */
+export async function setSecure(value: boolean): Promise<void> {
+  if (isNative()) await Secret.setSecure({ value }).catch(() => undefined);
+}
+
+/** Copies a secret, to be cleared after a while; Android is told not to show it. */
+export async function copySecret(text: string, seconds: number): Promise<void> {
+  if (isNative()) {
+    await Secret.copy({ text, seconds });
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+  const at = Date.now();
+  const clear = async (): Promise<void> => {
+    // A browser only lets the page in front touch the clipboard. Long after, it likely holds something else.
+    if (document.hasFocus()) await navigator.clipboard.writeText("").catch(() => undefined);
+    else window.addEventListener("focus", () => {
+      if (Date.now() - at < 120_000) void navigator.clipboard.writeText("").catch(() => undefined);
+    }, { once: true });
+  };
+  setTimeout(() => void clear(), seconds * 1000);
+}
+
+interface HandoffPlugin {
+  addEvent(o: { title: string; place: string; notes: string; start: number; end: number; allDay: boolean; rule: string; zone: string }): Promise<void>;
+  addContact(o: { name: string; company: string; job: string; phones: string[]; emails: string[]; address: string; notes: string }): Promise<void>;
+}
+/** Filled-in forms of the phone's own calendar and contacts apps (native only). */
+export const Handoff = registerPlugin<HandoffPlugin>("Handoff");
+
+interface PrinterPlugin {
+  print(options: { name: string }): Promise<void>;
+  printFile(options: { path: string; name: string }): Promise<void>;
+}
+const Printer = registerPlugin<PrinterPlugin>("Printer");
+
+interface SystemBarsPlugin {
+  setImmersive(options: { value: boolean }): Promise<void>;
+}
+const SystemBars = registerPlugin<SystemBarsPlugin>("SystemBars");
+
+export interface PlaybackInfo {
+  title: string;
+  artist: string;
+  playing: boolean;
+  hasNext: boolean;
+  hasPrevious: boolean;
+  /** Seconds. */
+  position: number;
+  duration: number;
+  rate: number;
+}
+export interface MediaPlaybackPlugin {
+  update(info: PlaybackInfo): Promise<void>;
+  stop(): Promise<void>;
+  addListener(event: "action", fn: (e: { action: string; position?: number }) => void): Promise<{ remove(): Promise<void> }>;
+}
+const MediaPlayback = registerPlugin<MediaPlaybackPlugin>("MediaPlayback");
+
+/** What keeps music playing with the screen off; null on the web, where the browser does it. */
+export function mediaPlaybackNative(): MediaPlaybackPlugin | null {
+  return isNative() ? MediaPlayback : null;
+}
+
+/**
+ * Hide the Android status and navigation bars while something is fullscreen. The WebView
+ * does not react to the page's Fullscreen API, so without this a fullscreen video still
+ * has the three system buttons sitting on it. No-op on the web and on older app builds.
+ */
+export async function setImmersive(value: boolean): Promise<void> {
+  if (!isNative()) return;
+  try {
+    await SystemBars.setImmersive({ value });
+  } catch {
+    /* build without the plugin */
+  }
+}
+
+/**
+ * Print through Android's PrintManager, returning false on the web so the caller falls back
+ * to window.print(). A WebView does not implement window.print() at all, so without this the
+ * app's print command did nothing on the phone and said nothing about why.
+ *
+ * The native side prints the WebView's own rendering, which means the print stylesheet that
+ * shapes a printed page in the browser shapes it here too.
+ */
+/**
+ * Print an already-printable document (a PDF) through Android's printer, so its pages go
+ * out as the file describes them rather than as the canvases they are drawn on.
+ *
+ * Staged in the app cache and handed over as a path: the native side streams it from
+ * there. The alternative, sending the document across the bridge, is the thing that broke
+ * on real files when opening used to work that way.
+ */
+export async function printFileNative(bytes: Uint8Array, filename: string): Promise<boolean> {
+  if (!isNative()) return false;
+  try {
+    const { Filesystem, Directory } = await import("@capacitor/filesystem");
+    const path = `print/${filename || "document.pdf"}`;
+    await Filesystem.writeFile({
+      path,
+      data: bytesToBase64(bytes),
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    const { uri } = await Filesystem.getUri({ path, directory: Directory.Cache });
+    await Printer.printFile({ path: uri.replace(/^file:\/\//, ""), name: filename || "document" });
+    return true;
+  } catch (e) {
+    console.error("[omnitext] native file print failed", e);
+    return false;
+  }
+}
+
+export async function printNative(name: string): Promise<boolean> {
+  if (!isNative()) return false;
+  try {
+    await Printer.print({ name });
+    return true;
+  } catch (e) {
+    console.error("[omnitext] native print failed", e);
+    return false;
+  }
+}
+
+export interface OpenedFile {
+  /** The file itself, streamed from the staged copy rather than copied through the bridge. */
+  file: File;
+  name: string;
+  mime?: string;
+  /** Set when the OS granted write access: what Save writes back to. */
+  uri?: string;
+  key?: string;
+  writable?: boolean;
+  persisted?: boolean;
+}
+
+/** Raised when the OS asked us to open something and we could not: better said than swallowed. */
+export class OpenedFileError extends Error {
+  constructor(readonly filename: string, cause?: unknown) {
+    super(`could not read ${filename}`, cause === undefined ? undefined : { cause });
+    this.name = "OpenedFileError";
+  }
+}
+
+/**
+ * A file opened via "Open with", if one is pending (null on the web or a normal launch).
+ * Throws OpenedFileError when one WAS pending and could not be read, so the caller can say so
+ * instead of quietly showing a blank document.
+ */
+export async function getOpenedFile(): Promise<OpenedFile | null> {
+  if (!isNative()) return null;
+  let p: OpenedPayload;
+  try {
+    p = await FileOpener.getPendingFile();
+  } catch {
+    return null;
+  }
+  if (p?.files?.length) {
+    // Several files were shared: no single file to open, the app opens them as a queue.
+    sharedSelection = p.files;
+    return null;
+  }
+  if (!p?.name) return null;
+  return fetchStaged(p);
+}
+
+let sharedSelection: NativeDoc[] | null = null;
+
+/** The files of a multiple share that getOpenedFile just saw, once. */
+export function takeSharedSelection(): NativeDoc[] | null {
+  const files = sharedSelection;
+  sharedSelection = null;
+  return files;
+}
+
+/** The system picker with several documents allowed (native only). Empty when cancelled. */
+export async function pickDocumentsNative(): Promise<NativeDoc[]> {
+  const p = await FileOpener.pickDocuments();
+  return p?.files ?? [];
+}
+
+/** The system folder picker (native only): the folder's own files, empty when cancelled. */
+export async function pickFolderNative(): Promise<NativeDoc[]> {
+  const p = await FileOpener.pickFolder();
+  return p?.files ?? [];
+}
+
+/** Copy one described document to the app and hand it back, as a picked one would be. */
+export async function stageDocumentNative(uri: string): Promise<PickedDocument> {
+  const p = await FileOpener.stageDocument({ uri });
+  if (!p?.name) throw new OpenedFileError(uri);
+  return { ...(await fetchStaged(p)), uri, key: p.key || uri, writable: !!p.writable };
+}
+
+/** A staged document's bytes as a Blob, for a queue entry that plays it later. */
+export async function stagedBlob(uri: string): Promise<Blob> {
+  return (await stageDocumentNative(uri)).file;
+}
+
+/** Turn a staged payload into a File the app can open (it streams from the cache copy). */
+async function fetchStaged(p: OpenedPayload): Promise<OpenedFile> {
+  const name = p.name ?? "file";
+  if (!p.url) throw new OpenedFileError(name);
+  try {
+    const res = await fetch(p.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const mime = p.mime || blob.type || undefined;
+    return {
+      file: new File([blob], name, mime ? { type: mime } : {}),
+      name,
+      ...(mime ? { mime } : {}),
+      ...(p.uri ? { uri: p.uri, key: p.key || p.uri, writable: !!p.writable, persisted: !!p.persisted } : {}),
+    };
+  } catch (e) {
+    throw new OpenedFileError(name, e);
+  }
+}
+
+/** A document picked through Android's own picker, with what is needed to save to it and reopen it. */
+export interface PickedDocument extends OpenedFile {
+  uri: string;
+  /** Stable identity for the recent list (the same file can come back under another URI). */
+  key: string;
+  writable: boolean;
+}
+
+/** The system "create document" sheet, for Save As (native only). Null when cancelled. */
+export async function createDocumentNative(name: string, mime: string): Promise<PickedDocument | null> {
+  const p = await FileOpener.createDocument({ name, mime });
+  if (!p?.name || !p.uri) return null;
+  return { ...(await fetchStaged(p)), uri: p.uri, key: p.key || p.uri, writable: !!p.writable };
+}
+
+/** The system document picker (native only). Null when cancelled. */
+export async function pickDocumentNative(): Promise<PickedDocument | null> {
+  const p = await FileOpener.pickDocument();
+  if (!p?.name || !p.uri) return null;
+  return { ...(await fetchStaged(p)), uri: p.uri, key: p.key || p.uri, writable: !!p.writable };
+}
+
+/** Reopen a document picked earlier. Null when its permission is gone (moved, deleted, or revoked). */
+export async function reopenDocumentNative(uri: string): Promise<PickedDocument | null> {
+  let p: OpenedPayload;
+  try {
+    p = await FileOpener.reopenDocument({ uri });
+  } catch {
+    return null;
+  }
+  if (!p?.name) return null;
+  return { ...(await fetchStaged(p)), uri, key: p.key || uri, writable: !!p.writable };
+}
+
+/** Write bytes back to a picked document, through a cache file so no bytes cross the bridge twice. */
+export async function writeDocumentNative(uri: string, bytes: Uint8Array): Promise<void> {
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  const path = `writeback-${Date.now()}`;
+  await Filesystem.writeFile({ path, data: bytesToBase64(bytes), directory: Directory.Cache });
+  const { uri: fileUri } = await Filesystem.getUri({ path, directory: Directory.Cache });
+  await FileOpener.writeDocument({ uri, path: decodeURIComponent(fileUri.replace(/^file:\/\//, "")) });
+}
+
+/** Remove a document, to clear away one just created that could not be written. */
+export async function deleteDocumentNative(uri: string): Promise<void> {
+  try {
+    await FileOpener.deleteDocument({ uri });
+  } catch {
+    /* an empty file left behind is better than a failed save reported twice */
+  }
+}
+
+/** Release the lasting permission of a document the user removed from the recent list. */
+export async function forgetDocumentNative(uri: string): Promise<void> {
+  try {
+    await FileOpener.forgetDocument({ uri });
+  } catch {
+    /* nothing to give back */
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000; // chunk to avoid String.fromCharCode arg limits on big files
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Native "Save": a WebView ignores the blob-download trick, so write the bytes to
+ * a temp file and hand it to the Android share/save sheet, letting the user place
+ * it (Files, Drive, email, ...). The plugins load lazily so the web bundle is
+ * unaffected. Returns true when it handled the save (native), false on the web so
+ * the caller falls back to the File System Access API / download.
+ */
+export async function saveBytesNative(bytes: Uint8Array, filename: string): Promise<boolean> {
+  if (!isNative()) return false;
+  const { Filesystem, Directory } = await import("@capacitor/filesystem");
+  const { Share } = await import("@capacitor/share");
+  const path = filename || "untitled";
+  await Filesystem.writeFile({ path, data: bytesToBase64(bytes), directory: Directory.Cache });
+  const { uri } = await Filesystem.getUri({ path, directory: Directory.Cache });
+  try {
+    await Share.share({ title: path, url: uri });
+  } catch {
+    // The user dismissing the share sheet rejects; that is not a save failure.
+  }
+  return true;
+}

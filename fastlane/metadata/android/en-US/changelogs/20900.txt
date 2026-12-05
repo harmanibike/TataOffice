@@ -1,0 +1,11 @@
+New in this update:
+
+• Performance traces on a timeline, CPU profiles as flame graphs
+• .xls opens and saves with every sheet, chart, control and macro
+• Password-protected .xls and web or XML exports open as sheets
+• Any font in PDFs: from your device, Google Fonts or a file
+• Load font files in every editor; embed fonts in slides
+• Spreadsheets: formulas across sheets, faster big workbooks
+• Android: Back returns to the start screen
+
+Still offline unless you choose to share or get fonts.

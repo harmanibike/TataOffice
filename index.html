@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Only object-src: a fuller policy would also bind the user HTML and EPUB frames, which inherit it. -->
+    <meta http-equiv="Content-Security-Policy" content="object-src 'none'" />
+    <script>
+      // Apply the persisted theme before first paint (no flash of the wrong palette).
+      try {
+        var s = JSON.parse(localStorage.getItem("omnitext:settings") || "{}");
+        if (s.theme === "light" || s.theme === "dark") document.documentElement.dataset.theme = s.theme;
+        // Dark document pages (a setting), only while the app itself is dark.
+        var dark = s.theme === "dark" || (s.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        if (s.darkDocuments && dark) document.documentElement.dataset.docCanvas = document.documentElement.dataset.sheetCanvas = "dark";
+      } catch (e) {}
+    </script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#4f46e5" />
+    <title>Omnitext</title>
+  </head>
+  <body>
+    <a href="#editor" class="skip-link" data-i18n="app.skipToContent">Skip to content</a>
+    <div id="app">
+      <header id="toolbar">
+        <button class="brand" id="btn-settings" type="button" data-i18n-title="app.settings" title="Settings" data-i18n-aria="app.settings" aria-label="Settings" aria-haspopup="dialog">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <defs><linearGradient id="om-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f46e5" /><stop offset="1" stop-color="#22d3ee" /></linearGradient></defs>
+            <rect width="24" height="24" rx="6" fill="url(#om-grad)" />
+            <rect x="8" y="6" width="8" height="12" rx="1.6" fill="#fff" />
+            <rect x="9.7" y="8.6" width="4.6" height="1.5" rx="0.75" fill="#4f46e5" />
+            <rect x="9.7" y="11.2" width="4.6" height="1.5" rx="0.75" fill="#6366f1" />
+            <rect x="9.7" y="13.8" width="2.8" height="1.5" rx="0.75" fill="#22d3ee" />
+          </svg>
+          <span>Omnitext</span>
+        </button>
+        <span class="sep"></span>
+        <div class="group">
+          <button id="btn-back" class="btn icon" data-i18n-title="app.back" data-i18n-aria="app.back" title="Back" aria-label="Back" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+          </button>
+          <button id="btn-new" class="btn icon" data-i18n-title="app.new" data-i18n-aria="app.new" title="New" aria-label="New">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/></svg>
+          </button>
+          <button id="btn-open" class="btn icon" data-i18n-title="app.open" data-i18n-aria="app.open" title="Open" aria-label="Open">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          </button>
+          <button id="btn-print" class="btn icon" data-i18n-title="app.print" data-i18n-aria="app.print" title="Print" aria-label="Print">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+          </button>
+          <button id="btn-export" class="btn icon" data-i18n-title="app.export" data-i18n-aria="app.export" title="Export as…" aria-label="Export as…" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5V11"/><path d="M15 17h6"/><path d="m18 14 3 3-3 3"/></svg>
+          </button>
+          <button id="btn-save" class="btn btn-primary icon" data-i18n-title="app.save" data-i18n-aria="app.save" title="Save" aria-label="Save">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.8a2 2 0 0 0-.6-1.4l-3.8-3.8a2 2 0 0 0-1.4-.6Z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>
+          </button>
+        </div>
+        <span id="tools" class="group"></span>
+        <div class="doc">
+          <span id="filename" role="button" tabindex="0" data-i18n="app.untitled" data-i18n-title="app.renameTitle" title="Rename">untitled</span>
+          <button id="dirty" class="dirty" type="button" data-i18n-aria="app.saveStatus" aria-label="Save status"></button>
+          <button id="btn-close" class="btn icon doc-close" type="button" data-i18n-title="app.close" data-i18n-aria="app.close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+        <span class="spacer"></span>
+        <span class="field"><span data-i18n="app.format">Format</span> <span id="format-label" class="pill"></span></span>
+        <span id="reason" class="pill"></span>
+      </header>
+      <main id="editor" tabindex="-1"></main>
+      <!-- Filled only while printing, with a full rendering from editors that virtualize. -->
+      <div id="printsheet" aria-hidden="true"></div>
+      <aside id="panel" class="panel" hidden>
+        <div class="panel-header">
+          <span id="panel-title" class="panel-title"></span>
+          <button id="panel-close" data-i18n-title="app.close" title="Close">×</button>
+        </div>
+        <div id="panel-body" class="panel-body"></div>
+      </aside>
+      <footer id="status">
+        <span class="status-dot"></span>
+        <span id="status-text" aria-live="polite">Ready. Your edits are kept on this device; use Save to write out the file.</span>
+        <button id="enc-btn" class="status-view" type="button" data-i18n-title="app.encodingTitle" title="Reopen with a different encoding" data-i18n-aria="app.encodingTitle" aria-label="Reopen with a different encoding" aria-haspopup="menu" hidden></button>
+        <button id="view-btn" class="status-view" type="button" data-i18n-title="app.view" title="View" aria-label="View" aria-haspopup="menu" aria-expanded="false" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span id="view-label"></span>
+        </button>
+      </footer>
+      <div id="newdlg" class="modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="newdlg-title">
+          <h2 id="newdlg-title" class="modal-title" data-i18n="app.newDocument">New document</h2>
+          <label class="combobox-label" for="new-format-input" data-i18n="app.format">Format</label>
+          <div class="combobox" id="new-format-combo">
+            <input id="new-format-input" type="text" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="new-format-list" data-i18n-placeholder="app.formatSearch" placeholder="Search formats…" />
+            <ul id="new-format-list" class="combobox-list" role="listbox" hidden></ul>
+          </div>
+          <div id="new-format-opts" hidden>
+            <label class="combobox-label" for="new-paper" data-i18n="app.pageSize">Page size</label>
+            <select id="new-paper" class="new-opt-select">
+              <option value="a4" data-i18n="app.pageSizeA4">A4</option>
+              <option value="a3" data-i18n="app.pageSizeA3">A3</option>
+              <option value="a5" data-i18n="app.pageSizeA5">A5</option>
+              <option value="b4" data-i18n="app.pageSizeB4">B4 (JIS)</option>
+              <option value="b5" data-i18n="app.pageSizeB5">B5 (JIS)</option>
+              <option value="letter" data-i18n="app.pageSizeLetter">US Letter</option>
+              <option value="legal" data-i18n="app.pageSizeLegal">US Legal</option>
+              <option value="tabloid" data-i18n="app.pageSizeTabloid">Tabloid</option>
+              <option value="executive" data-i18n="app.pageSizeExecutive">Executive</option>
+            </select>
+            <label class="combobox-label" for="new-orientation" data-i18n="app.orientation">Orientation</label>
+            <select id="new-orientation" class="new-opt-select">
+              <option value="portrait" data-i18n="app.orientationPortrait">Portrait</option>
+              <option value="landscape" data-i18n="app.orientationLandscape">Landscape</option>
+            </select>
+            <label class="combobox-label" for="new-direction" data-i18n="app.writingDirection">Writing direction</label>
+            <select id="new-direction" class="new-opt-select">
+              <option value="ltr" data-i18n="app.dirLtr">Left to right</option>
+              <option value="rtl" data-i18n="app.dirRtl">Right to left (Arabic, Hebrew)</option>
+              <option value="vertical" data-i18n="app.dirVertical">Vertical (Japanese)</option>
+            </select>
+            <label class="modal-field modal-check"><input id="new-paginated" type="checkbox" checked /> <span data-i18n="app.paginated">Show pages (paginated view)</span></label>
+          </div>
+          <div id="new-score-opts" hidden></div>
+          <div class="modal-actions">
+            <button id="new-cancel" class="btn" type="button" data-i18n="app.cancel">Cancel</button>
+            <button id="new-create" class="btn btn-primary" type="button" data-i18n="app.create">Create</button>
+          </div>
+        </div>
+      </div>
+      <div id="settingsdlg" class="modal" hidden>
+        <div class="modal-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsdlg-title">
+          <h2 id="settingsdlg-title" class="modal-title" data-i18n="app.settings">Settings</h2>
+          <div class="settings-body">
+            <div class="settings-nav" role="tablist" aria-orientation="vertical" data-i18n-aria="app.settingsSections" aria-label="Settings sections">
+              <button class="settings-tab" id="settings-tab-general" type="button" role="tab" aria-selected="true" aria-controls="settings-pane-general" data-pane="general">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 2h-1a2 2 0 0 0-2 2v.2a1.7 1.7 0 0 1-2.6 1.5l-.2-.1a2 2 0 0 0-2.7.7l-.5.9a2 2 0 0 0 .7 2.7l.2.1a1.7 1.7 0 0 1 0 3l-.2.1a2 2 0 0 0-.7 2.7l.5.9a2 2 0 0 0 2.7.7l.2-.1a1.7 1.7 0 0 1 2.6 1.5v.2a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-.2a1.7 1.7 0 0 1 2.6-1.5l.2.1a2 2 0 0 0 2.7-.7l.5-.9a2 2 0 0 0-.7-2.7l-.2-.1a1.7 1.7 0 0 1 0-3l.2-.1a2 2 0 0 0 .7-2.7l-.5-.9a2 2 0 0 0-2.7-.7l-.2.1A1.7 1.7 0 0 1 14.5 4.2V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span data-i18n="app.settingsGeneral">General</span>
+              </button>
+              <button class="settings-tab" id="settings-tab-sharing" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-sharing" data-pane="sharing" tabindex="-1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4"/><path d="m15.4 6.5-6.8 4"/></svg>
+                <span data-i18n="app.settingsSharing">Sharing</span>
+              </button>
+              <button class="settings-tab" id="settings-tab-about" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-about" data-pane="about" tabindex="-1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg>
+                <span data-i18n="app.settingsAbout">About</span>
+              </button>
+            </div>
+            <div class="settings-panes">
+              <div class="settings-pane" id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general" tabindex="0">
+                <label class="modal-field"><span data-i18n="app.theme">Theme</span>
+                  <select id="setting-theme">
+                    <option value="system" data-i18n="app.themeSystem">System</option>
+                    <option value="light" data-i18n="app.themeLight">Light</option>
+                    <option value="dark" data-i18n="app.themeDark">Dark</option>
+                  </select>
+                </label>
+                <label class="modal-field modal-check"><input id="setting-darkdocs" type="checkbox" /> <span class="settings-label"><span data-i18n="app.darkDocuments">Dark document pages in dark mode</span><button class="settings-info" type="button" data-tip="tip-darkdocs" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span></label>
+                <p class="settings-tip-text" id="tip-darkdocs" data-i18n="app.darkDocumentsHint" hidden>By default, documents, spreadsheets and PDF pages keep the colours their author chose, light as they print, while the rest of the app is dark. Turn this on to show them dark too: text turns light on a dark page, and pictures keep their colours.</p>
+                <label class="modal-field"><span data-i18n="app.pageSize">Default page size</span>
+                  <select id="setting-pagesize">
+                    <option value="a4" data-i18n="app.pageSizeA4">A4</option>
+                    <option value="letter" data-i18n="app.pageSizeLetter">US Letter</option>
+                  </select>
+                </label>
+                <label class="modal-field modal-check"><input id="setting-paginated" type="checkbox" /> <span data-i18n="app.paginated">Show pages (paginated view)</span></label>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.sheetConventions">Spreadsheet formulas and numbers</span><button class="settings-info" type="button" data-tip="tip-sheetformulas" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span>
+                  <select id="setting-sheetformulas">
+                    <option value="app" data-i18n="app.sheetConvApp">Follow the app language</option>
+                    <option value="en" data-i18n="app.sheetConvEn">English (SUM, 1,234.5)</option>
+                  </select>
+                </label>
+                <p class="settings-tip-text" id="tip-sheetformulas" data-i18n="app.sheetConvHint" hidden>In French, for example, formulas read =SOMME(A1;0,5) and numbers 1 234,5. Choose English to keep =SUM(A1,0.5) and 1,234.5 whatever the app language. Files store the English form either way. Applies to spreadsheets opened from now on.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.aiDownloads">Downloads for AI features</span><button class="settings-info" type="button" data-tip="tip-ai" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span>
+                  <select id="setting-ai">
+                    <option value="ask" data-i18n="app.aiAsk">Ask first</option>
+                    <option value="allow" data-i18n="app.aiAllow">Allowed</option>
+                    <option value="deny" data-i18n="app.aiDeny">Not allowed</option>
+                  </select>
+                </label>
+                <p class="settings-tip-text" id="tip-ai" data-i18n="app.aiHint" hidden>Text recognition, translation, the writing assist and transcription download a model the first time they are used. Your files are never sent.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.mapBasemap">Map background</span><button class="settings-info" type="button" data-tip="tip-map" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span>
+                  <select id="setting-map">
+                    <option value="ask" data-i18n="app.aiAsk">Ask first</option>
+                    <option value="allow" data-i18n="app.aiAllow">Allowed</option>
+                    <option value="deny" data-i18n="app.aiDeny">Not allowed</option>
+                  </select>
+                </label>
+                <p class="settings-tip-text" id="tip-map" data-i18n="app.mapBasemapHint" hidden>The map editor draws your features over tiles from openstreetmap.org.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.instrumentSounds">Recorded instruments</span><button class="settings-info" type="button" data-tip="tip-sounds" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span>
+                  <select id="setting-sounds">
+                    <option value="ask" data-i18n="app.aiAsk">Ask first</option>
+                    <option value="allow" data-i18n="app.aiAllow">Allowed</option>
+                    <option value="deny" data-i18n="app.aiDeny">Not allowed</option>
+                  </select>
+                </label>
+                <p class="settings-tip-text" id="tip-sounds" data-i18n="app.instrumentSoundsHint" hidden>Scores play on a built-in sound right away; recorded instruments are downloaded when a score uses them.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.scoreInstrument">My instrument</span><button class="settings-info" type="button" data-tip="tip-instrument" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span>
+                  <select id="setting-instrument">
+                    <option value="" data-i18n="app.famAll">All parts</option>
+                    <option value="keys" data-i18n="app.famKeys">Piano and keyboards</option>
+                    <option value="guitar" data-i18n="app.famGuitar">Guitar</option>
+                    <option value="bass" data-i18n="app.famBass">Bass</option>
+                    <option value="drums" data-i18n="app.famDrums">Drums and percussion</option>
+                    <option value="strings" data-i18n="app.famStrings">Strings</option>
+                    <option value="winds" data-i18n="app.famWinds">Woodwinds</option>
+                    <option value="brass" data-i18n="app.famBrass">Brass</option>
+                    <option value="voice" data-i18n="app.famVoice">Voice</option>
+                  </select>
+                </label>
+                <p class="settings-tip-text" id="tip-instrument" data-i18n="app.scoreInstrumentHint" hidden>Scores with several instruments open showing only the parts for this instrument, when they have one. The Parts button in the score's bar shows the others.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.midiDelay">MIDI delay (ms)</span><button class="settings-info" type="button" data-tip="tip-midi-delay" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span> <input id="setting-midi-delay" type="number" inputmode="numeric" min="-300" max="300" step="5" /></label>
+                <p class="settings-tip-text" id="tip-midi-delay" data-i18n="app.midiDelayHint" hidden>For practising in time with a MIDI keyboard. Play a passage in time: the summary shows your average timing, and if it stays late (+) or early (-) on notes you know you played in time, add that number here.</p>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.soundDelay">Sound delay (ms)</span><button class="settings-info" type="button" data-tip="tip-sound-delay" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span> <input id="setting-sound-delay" type="number" inputmode="numeric" min="0" max="500" step="10" /></label>
+                <p class="settings-tip-text" id="tip-sound-delay" data-i18n="app.soundDelayHint" hidden>For a shared score played on several devices at once. If this device sounds later than the others (a Bluetooth speaker, for one), raise this until they play together.</p>
+              </div>
+              <div class="settings-pane" id="settings-pane-sharing" role="tabpanel" aria-labelledby="settings-tab-sharing" tabindex="0" hidden>
+                <label class="modal-field"><span class="settings-label"><span data-i18n="app.yourName">Your name</span><button class="settings-info" type="button" data-tip="tip-name" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></span> <input id="setting-name" type="text" autocomplete="name" maxlength="120" /></label>
+                <p class="settings-tip-text" id="tip-name" data-i18n="app.yourNameHint" hidden>Used as the author of comments and replies you add.</p>
+                <div class="settings-heading-row"><h3 class="settings-heading" data-i18n="app.turnTitle">Relay server for collaboration</h3><button class="settings-info" type="button" data-tip="tip-turn" data-i18n-aria="app.moreInfo" aria-label="More information"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg></button></div>
+                <p class="settings-tip-text" id="tip-turn" data-i18n="app.turnHint" hidden>Most sessions never need this. Two people whose networks cannot be connected directly need a relay (TURN) server to pass the document through, and this app runs none: you can point it at your own. It is stored in this browser, in plain text, like the rest of these settings.</p>
+                <label class="modal-field"><span data-i18n="app.turnUrl">Server address</span> <input id="setting-turn-url" type="text" autocomplete="off" spellcheck="false" placeholder="turn:relay.example.org:3478" /></label>
+                <label class="modal-field"><span data-i18n="app.turnUser">Username</span> <input id="setting-turn-user" type="text" autocomplete="off" spellcheck="false" /></label>
+                <label class="modal-field"><span data-i18n="app.turnPass">Password</span> <input id="setting-turn-pass" type="password" autocomplete="off" /></label>
+                <p class="modal-hint" id="setting-turn-status" role="status"></p>
+              </div>
+              <div class="settings-pane" id="settings-pane-about" role="tabpanel" aria-labelledby="settings-tab-about" tabindex="0" hidden>
+                <p class="settings-about-lead" data-i18n="app.aboutLead">Omnitext opens and edits practically any file, entirely in your browser. No account, no upload, no tracking.</p>
+                <div class="modal-version">
+                  <span><span data-i18n="app.version">Version</span> <span id="setting-build" class="build-id">dev</span></span>
+                  <button id="setting-update" class="btn" type="button" hidden data-i18n="app.checkUpdates">Check for updates</button>
+                </div>
+                <div id="setting-update-progress" class="settings-progress" hidden aria-hidden="true"><span></span></div>
+                <p class="modal-hint" id="setting-update-status" role="status"></p>
+                <p class="modal-hint"><a id="setting-source" href="#" target="_blank" rel="noopener noreferrer" data-i18n="app.sourceCode">Source code on GitHub</a></p>
+              </div>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button id="settings-cancel" class="btn" type="button" data-i18n="app.cancel">Cancel</button>
+            <button id="settings-save" class="btn btn-primary" type="button" data-i18n="app.save">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="alert" aria-live="assertive"></div>
+    <div id="dropzone" class="dropzone" aria-hidden="true"><div class="dropzone-inner" data-i18n="app.dropToOpen">Drop a file to open</div></div>
+    <input id="file-input" type="file" multiple hidden />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

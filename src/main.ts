@@ -1,0 +1,2070 @@
+import "./app.css";
+import { detectArchiveKind, readArchiveAsync, writeArchiveAsync } from "./core/archive";
+import { gunzipAsync, gzipAsync } from "./core/zip";
+import { mediaFormatForFile as mediaFormatForIn, isPlaylistFile, routeOpen, streamFormatFor, traceArchiveFormat, type OpenDecision } from "./core/route-open";
+import { bootDocument } from "./core/boot";
+import { printDocument, printPdfBytes } from "./core/print";
+import { installBundledOcrEngine } from "./ocr-engine";
+import { installRemoteConsent } from "./remote-consent";
+import { applyDocumentCanvas, initSettingsDialog } from "./settings-dialog";
+import { decodeBytes, detectLineEnding, encodeText } from "./core/encoding";
+import {
+  createDocumentNative,
+  deleteDocumentNative,
+  forgetDocumentNative,
+  getOpenedFile,
+  pickDocumentsNative,
+  pickFolderNative,
+  stageDocumentNative,
+  stagedBlob,
+  takeSharedSelection,
+  type NativeDoc,
+  isNative,
+  OpenedFileError,
+  printFileNative,
+  printNative,
+  reopenDocumentNative,
+  saveBytesNative,
+  setImmersive,
+  writeDocumentNative,
+  type PickedDocument,
+} from "./core/platform";
+import { renderWelcome, welcomeWanted, type QuickNew, type RecentView } from "./core/welcome";
+import { forgetRecent, getRecent, listRecent, rememberRecent, type RecentEntry } from "./core/recent-files";
+import { type PaletteEntry } from "./core/palette";
+import { createPalette, shortcutLabel } from "./ui/palette";
+import { createToolUi } from "./ui/tool-ui";
+import { createWorkspace } from "./app/workspace";
+import { encodingPillLabel, initEncodingPill } from "./ui/encoding-pill";
+import { editorLabel, initViewSwitcher } from "./ui/view-switcher";
+import { trapModalTab } from "./ui/modal";
+import { initNewDialog, type NewChoice } from "./ui/new-dialog";
+import { isQuotaError } from "./core/retention";
+import { SessionStore, type DocSnapshot } from "./core/session-store";
+import { openingExternal } from "./core/external";
+import { pdfScoreXml } from "./editors/score-pdf";
+import { sheetExportFormatFor } from "./formats/sheet-export";
+import { createEngine, NEW_FORMATS } from "./app/modules";
+import { state } from "./app/state";
+import { carryOver, dirtyAfterSwitch, type ArchiveContext, type FsHandle, type MountOpts, type NavSnapshot, type Session, type SessionLinks } from "./app/session";
+import { historyTool } from "./tools/history";
+import { collabTool } from "./tools/collab";
+import { blankTemplate, type Paper } from "./formats/blank-templates";
+import { GENERIC_BINARY } from "./core/generic-formats";
+import { applyDom, getLocale, initI18n, t } from "./i18n";
+import { initInstall } from "./install";
+import { activeQueue, handOverFiles, isSidecarName, naturalCompare, pickFolderFiles, relativePath } from "./core/media-handoff";
+import { dropHandles, readDropped } from "./core/dropped";
+import { downloadBytes, saveFile as saveFileAs } from "./core/save-file";
+import { getSettings } from "./settings";
+import type {
+  EditorInstance,
+  ExportTarget,
+  FormatDescriptor,
+  FormatModule,
+} from "./core/types";
+
+declare global {
+  interface Window {
+    showOpenFilePicker?: (opts?: unknown) => Promise<FsHandle[]>;
+    showSaveFilePicker?: (opts?: { suggestedName?: string }) => Promise<FsHandle>;
+    omnitextBack?: () => boolean;
+  }
+}
+
+// --- engine + module registration (descriptors only; impls load on demand) ----
+
+const engine = createEngine();
+
+const store = new SessionStore();
+
+// Per-format editor preference, persisted so a choice (e.g. "edit CSV as a table") sticks.
+const PREF_KEY = "omnitext:prefEditor";
+const prefs: Record<string, string> = loadPrefs();
+function loadPrefs(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(PREF_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+function savePrefs(): void {
+  try {
+    localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+  } catch {
+    /* ignore */
+  }
+}
+
+// --- session state -----------------------------------------------------------
+
+// Back navigation: opening an archive entry pushes the archive here so a back button returns.
+const navStack: NavSnapshot[] = [];
+function updateBackBtn(): void {
+  backBtn.hidden = navStack.length === 0;
+}
+
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Per-document editor cache: switching keeps the previous editor alive (hidden) instead
+// of disposing it, so its undo history survives a "switch away and come back" (when the
+// content has not changed since). Editing in another view recreates this one on return.
+// All entries are disposed when a different document is opened.
+interface LiveEditor {
+  instance: EditorInstance;
+  el: HTMLElement;
+  text: string; // the content this editor currently reflects
+}
+const liveEditors = new Map<string, LiveEditor>();
+function disposeLiveEditors(): void {
+  for (const { instance } of liveEditors.values()) {
+    try {
+      instance.dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+  liveEditors.clear();
+}
+
+// --- DOM ---------------------------------------------------------------------
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id}`);
+  return el as T;
+};
+const editorEl = $("editor");
+const printSheetEl = $("printsheet");
+const filenameEl = $("filename");
+const dirtyEl = $("dirty");
+const saveBtn = $("btn-save");
+const newBtn = $("btn-new");
+const printBtn = $("btn-print");
+const exportBtn = $("btn-export");
+const backBtn = $<HTMLButtonElement>("btn-back");
+// Tool buttons that asked to be hidden on a read-only document (see addToolbarButton).
+const toolUi = createToolUi(() => !!state.session?.readOnly);
+const reasonEl = $("reason");
+const statusTextEl = $("status-text");
+const statusEl = $("status");
+const encBtnEl = $("enc-btn");
+const formatLabelEl = $("format-label");
+const viewBtn = $<HTMLButtonElement>("view-btn");
+const viewLabelEl = $("view-label");
+const fileInput = $<HTMLInputElement>("file-input");
+
+// Format is a read-only label for the active document: it is determined by the file's
+// content/extension on open, or chosen up front in the New dialog. Switching the format
+// of an open document is meaningless for binary files (xlsx/pdf/docx/odt) and would
+// discard their bytes, so it is not offered inline.
+function setFormatLabel(current: string | null): void {
+  formatLabelEl.textContent = current ?? t("app.plainText");
+}
+
+const viewSwitcher = initViewSwitcher({ editors: engine.editors, changeEditor: (id) => void changeEditor(id), refreshStatusBar });
+
+function updateUI(): void {
+  filenameEl.textContent = state.session?.filename ?? t("app.untitled");
+  // Read-only surfaces (Preview, viewers) cannot save: hide Save and the dirty dot. New
+  // belongs to a document being authored, and tools that act on edits (history) opt out
+  // the same way, so a video is not framed by controls that do nothing to it. The command
+  // palette still offers New for anyone who wants it here.
+  const readOnly = !!state.session?.readOnly;
+  // A cue list on paper is nobody's idea of a subtitle file, so that surface says so and
+  // the button goes rather than printing something no one asked for.
+  printBtn.hidden = !!state.session?.unprintable;
+  exportBtn.hidden = exportTargets().length === 0;
+  saveBtn.hidden = readOnly;
+  dirtyEl.hidden = readOnly;
+  newBtn.hidden = readOnly;
+  toolUi.setReadOnly(readOnly);
+  const modified = !!state.session?.dirty;
+  dirtyEl.classList.toggle("is-modified", modified);
+  dirtyEl.title = modified ? t("app.unsavedChanges") : t("app.allSaved");
+  setFormatLabel(state.session?.formatId ?? null);
+  if (state.session?.editorId) viewLabelEl.textContent = editorLabel(state.session.editorId);
+  // Encoding pill: only for text documents whose original bytes are re-decodable. Shows
+  // the decode plus the file's BOM and line ending; clicking still reopens with an encoding.
+  // A score has no use for its text encoding: the pill would keep the status bar up for nothing.
+  encBtnEl.hidden = !state.session || state.session.binary || !state.session.srcBytes || !!(state.session.editorId && engine.editors.byId(state.session.editorId)?.manifest.hidesEncoding);
+  if (state.session && !encBtnEl.hidden) {
+    encBtnEl.textContent = encodingPillLabel(state.session.encoding, state.session.lineEnding);
+  } else {
+    encBtnEl.textContent = "";
+  }
+  refreshStatusBar();
+}
+
+function setStatus(msg: string): void {
+  statusTextEl.textContent = msg;
+  refreshStatusBar();
+}
+
+/**
+ * Hide the status bar when it has nothing on it.
+ *
+ * It is a strip across the bottom of every screen, so it has to earn its line. With a
+ * video playing there is nothing to say and nothing to press, and the bar was taking a
+ * row off the picture to say so.
+ */
+function refreshStatusBar(): void {
+  const empty = !statusTextEl.textContent && encBtnEl.hidden && viewBtn.hidden && !statusEl.querySelector(".status-items");
+  statusEl.hidden = empty;
+}
+
+// --- core flow ---------------------------------------------------------------
+
+
+// Bumped by every mountDoc: an open that is no longer the latest stops at its next await.
+let openSeq = 0;
+
+/** Mounts a document; false when a later open superseded this one (nothing was changed). */
+async function mountDoc(opts: MountOpts): Promise<boolean> {
+  const seq = ++openSeq;
+  const superseded = (): boolean => seq !== openSeq;
+  const binary = !!opts.binary;
+  const carry = opts.carry;
+  const isSwitch = !!carry;
+  if (!isSwitch) beginLoading(opts.filename ?? null);
+  const text = opts.text ?? "";
+  const bytes = opts.bytes ?? null;
+
+  // Resolve the format descriptor (explicit id, else detection on the text).
+  let descriptor: FormatDescriptor | null = null;
+  if (opts.formatId) {
+    descriptor = engine.formats.byId(opts.formatId) ?? null;
+  } else if (!binary) {
+    const filename = opts.filename ?? undefined;
+    const sample = text.slice(0, 8192);
+    const hit = engine.detect(filename !== undefined ? { filename, sample } : { sample });
+    descriptor = hit?.descriptor ?? null;
+  }
+  // An archive of traces opens on one timeline; the archive list stays one switch away.
+  if (descriptor?.manifest.nativeEditor === "archive" && !isSwitch && !opts.editorId && (opts.blob || bytes)) {
+    descriptor = (await traceArchiveFormat(engine.formats, opts.blob ?? new Blob([bytes as BlobPart]), opts.filename ?? "")) ?? descriptor;
+    if (superseded()) return false;
+  }
+  const formatId = descriptor?.manifest.id ?? null;
+
+  // Choose the editor: explicit, else a saved per-format preference, else resolution.
+  const choices = engine.editorChoices(descriptor);
+  const wantEditorId = opts.editorId ?? (formatId ? prefs[formatId] : undefined);
+  let chosen =
+    choices.find((c) => c.editor.manifest.id === wantEditorId) ?? engine.resolve(descriptor);
+
+  // Load the (lazy) implementations.
+  let formatModule: FormatModule | null = null;
+  try {
+    if (descriptor) formatModule = await descriptor.load();
+  } catch (e) {
+    console.error("format load failed", e);
+    engine.notificationSink.error(t("notify.formatLoadFailed", { format: formatId ?? "" }));
+  }
+  if (superseded()) return false;
+
+  // Pre-parse content into the format's model (from text or bytes) for the editor.
+  let model: unknown = text;
+  let parseError: unknown = null;
+  if (formatModule) {
+    try {
+      model = binary
+        ? (formatModule.parseBinary?.(bytes ?? new Uint8Array())?.model ?? null)
+        : formatModule.parse(text).model;
+    } catch (e) {
+      console.error("parse failed", e);
+      parseError = e;
+      engine.notificationSink.error(t("notify.readFailed", { what: formatId ?? t("notify.documentWord") }));
+    }
+  }
+
+  // A chunk can fail to load (e.g. a stale page after a redeploy). Degrade to the text
+  // editor instead of wedging, and tell the user.
+  let editorModule;
+  try {
+    editorModule = await chosen.editor.load();
+  } catch (e) {
+    console.error("editor load failed", e);
+    // A binary document has no text to show: its last resort is the hex viewer.
+    const fallbackId = binary ? engine.binaryFallbackEditorId : engine.fallbackEditorId;
+    const fallback = fallbackId ? engine.editors.byId(fallbackId) : undefined;
+    if (!fallback || chosen.editor.manifest.id === fallbackId) throw e;
+    engine.notificationSink.warn(
+      t("notify.editorLoadFailed", { editor: editorLabel(chosen.editor.manifest.id) }),
+    );
+    chosen = { editor: fallback, view: binary ? "binary" : "text", reason: "fallback" };
+    editorModule = await fallback.load();
+  }
+  // The editor parses its document synchronously inside mount(), so a timer cannot fire during
+  // it: for anything sizeable, put the indicator on screen before starting.
+  const size = bytes?.length ?? opts.blob?.size ?? text.length;
+  if (!isSwitch && size > 100_000) await paintLoading(opts.filename ?? null);
+  // The last await: from here on this open owns the session and the screen.
+  if (superseded()) return false;
+  const targetId = chosen.editor.manifest.id;
+  // Before the outgoing editor is hidden or disposed: the button must not go with it.
+  viewSwitcher.release();
+  if (!isSwitch) {
+    // New document (open / create / restore): drop every cached editor and start clean.
+    disposeLiveEditors();
+    editorEl.innerHTML = "";
+  } else if (state.session?.editorId) {
+    // View switch: record what the outgoing editor now holds, then hide (keep alive).
+    const cur = liveEditors.get(state.session.editorId);
+    if (cur) {
+      cur.text = text;
+      cur.el.style.display = "none";
+    }
+  }
+
+  // Reuse a cached editor only when its content still matches (so its undo survives);
+  // otherwise build a fresh one.
+  const cached = isSwitch && !binary && !opts.forceFresh ? liveEditors.get(targetId) : undefined;
+  const reuse = !!cached && cached.text === text;
+  let instance: EditorInstance;
+  let mountEl: HTMLElement | null = null;
+  if (cached && reuse) {
+    instance = cached.instance;
+    cached.el.style.display = "";
+  } else {
+    // Dispose any existing instance under this id before replacing it. For a forced
+    // remount of a binary/read-only editor (e.g. a theme change) `cached` is undefined
+    // yet a live instance still sits in the map; without disposing it the old editor
+    // leaks and keeps running (a second media player, its AudioContext + decoder + subtitle
+    // worker all alive), overlapping the new one.
+    const stale = cached ?? liveEditors.get(targetId);
+    if (stale) {
+      try {
+        stale.instance.dispose();
+      } catch {
+        /* ignore */
+      }
+      stale.el.remove();
+      liveEditors.delete(targetId);
+    }
+    mountEl = document.createElement("div");
+    mountEl.style.height = "100%";
+    editorEl.appendChild(mountEl);
+    instance = editorModule.create(engine.host("app"));
+  }
+
+  // A different document gets a session of its own. Reusing the id left the previous document's
+  // recovery copy under it: open an xlsx, then a Markdown file you never edit, and every reload
+  // brought the xlsx back. When the user was looking at a document and moved on (Open, New, a tile),
+  // its copy is dropped with it: they either saved it or agreed to discard it. At launch there is
+  // no such document, and unsaved work waiting to be recovered is left alone.
+  const freshDoc = !isSwitch && !opts.recovered;
+  const previous = state.session;
+  if (freshDoc && previous?.editor && previous.id) void store.remove(previous.id).catch(() => undefined);
+  state.session = {
+    id: opts.sessionId ?? carry?.id ?? (freshDoc ? crypto.randomUUID() : (previous?.id ?? crypto.randomUUID())),
+    uri: opts.uri ?? null,
+    filename: opts.filename,
+    formatId,
+    encoding: opts.encoding,
+    editor: instance,
+    editorId: targetId,
+    fileHandle: opts.fileHandle ?? null,
+    lastSavedText: binary ? "" : text,
+    dirty: false,
+    binary,
+    mime: opts.mime ?? descriptor?.manifest.mimeTypes?.[0] ?? null,
+    readOnly: !!chosen.editor.manifest.readOnly || !!descriptor?.manifest.readOnly,
+    unprintable: !!chosen.editor.manifest.unprintable,
+    secret: !!chosen.editor.manifest.secret,
+    gzipName: opts.gzipName ?? carry?.gzipName ?? null,
+    srcBytes: opts.srcBytes ?? carry?.srcBytes ?? null,
+    blob: opts.blob ?? carry?.blob ?? null,
+    nativeUri: opts.links?.nativeUri ?? carry?.nativeUri ?? null,
+    nativeWritable: opts.links?.nativeWritable ?? carry?.nativeWritable ?? false,
+    archive: opts.links?.archive ?? carry?.archive,
+    lossAccepted: carry?.lossAccepted,
+  };
+  // The opened file's line ending, for the status-bar indicator (text documents only).
+  if (!binary) {
+    const eol = state.session.srcBytes ? new Uint8Array(state.session.srcBytes) : new TextEncoder().encode(text);
+    state.session.lineEnding = detectLineEnding(eol);
+  }
+
+  if (mountEl) {
+    liveEditors.set(targetId, { instance, el: mountEl, text });
+    try {
+      instance.mount(mountEl, {
+      text,
+      bytes,
+      blob: opts.blob ?? null,
+      binary,
+      mime: opts.mime ?? descriptor?.manifest.mimeTypes?.[0],
+      filename: opts.filename ?? undefined,
+      readFailure: opts.readFailure,
+      model,
+      format: formatModule,
+      view: chosen.view,
+      docOptions: opts.docOptions,
+      created: !!opts.created,
+      onChange: () => {
+        if (!state.session) return;
+        // A spreadsheet read from an export keeps its source text as is, so its edits count by themselves.
+        state.session.dirty = state.session.binary || state.session.editor!.saveConverts?.()
+          ? true
+          : state.session.editor!.getText() !== state.session.lastSavedText;
+        // Keep the active editor's cache entry current so a later switch-and-return reuses it.
+        const live = liveEditors.get(state.session.editorId!);
+        if (live && !state.session.binary) live.text = state.session.editor!.getText();
+        hideWelcome(); // typed straight into the blank start: the start screen has done its job
+        updateUI();
+        scheduleAutosave();
+        engine.events.emit("contentChanged", { sessionId: state.session.id });
+      },
+    });
+    } catch (e) {
+      // A throwing editor must not wedge the app: tell the user and fall back to a
+      // safe surface (hex viewer for binary content, the text editor otherwise).
+      endLoading();
+      console.error("editor mount failed", e);
+      engine.notificationSink.error(t("notify.readFailed", { what: formatId ?? t("notify.documentWord") }));
+      try {
+        instance.dispose();
+      } catch {
+        /* ignore */
+      }
+      mountEl.remove();
+      liveEditors.delete(targetId);
+      if (!opts.fallbackMount) {
+        const err = parseError ?? e;
+        const readFailure = formatId ? { format: formatId, message: String((err as Error)?.message ?? err).slice(0, 300) } : undefined;
+        if (binary) return mountDoc({ ...opts, formatId: GENERIC_BINARY, editorId: null, fallbackMount: true, readFailure });
+        return mountDoc({ ...opts, editorId: engine.fallbackEditorId, fallbackMount: true });
+      }
+      return true;
+    }
+  }
+  // A switch shows the same content but must not pretend it is saved.
+  if (carry) {
+    if (!binary) state.session.lastSavedText = carry.lastSavedText;
+    state.session.dirty = dirtyAfterSwitch(carry, binary, binary ? "" : instance.getText());
+  }
+  if (opts.startDirty) state.session.dirty = true;
+  endLoading();
+  const starting =
+    !isSwitch &&
+    welcomeWanted({ filename: opts.filename, text, binary, formatId, recovered: !!opts.recovered, created: !!opts.created });
+  // A touch screen raises its keyboard for a focused editor, which would cover the start screen.
+  if (!(starting && (isNative() || matchMedia("(pointer: coarse)").matches))) instance.focus();
+  if (starting) showWelcome();
+  else if (!isSwitch) hideWelcome();
+
+  const reasonKey = `app.reason.${chosen.reason}`;
+  const reasonText = t(reasonKey) === reasonKey ? chosen.reason : t(reasonKey);
+  reasonEl.textContent = `${editorLabel(chosen.editor.manifest.id)} · ${reasonText}`;
+  setFormatLabel(formatId);
+  viewSwitcher.populate(choices, chosen.editor.manifest.id);
+  viewSwitcher.place(instance);
+  updateUI();
+  engine.events.emit("documentOpened", { sessionId: state.session.id, uri: state.session.uri, formatId });
+  const where = isNative() ? t("status.onThisDevice") : t("status.inThisBrowser");
+  // A viewer keeps no edits and is never autosaved, so promising that edits are kept and
+  // offering Save (which is hidden) describes a document the user does not have.
+  setStatus(
+    opts.recovered ? t("status.recovered")
+    // A player or a viewer is plainly one: nobody opens a video expecting to edit it, and
+    // the note only costs a row of the picture. Say it for the formats that do look
+    // editable (slides, ebooks, RTF, raw photos), where the missing Save needs a reason.
+    // A viewer with its own bars (a Power BI report) is plainly one too.
+    : chosen.editor.manifest.readOnly && chosen.editor.manifest.quietStatus ? ""
+    : state.session.readOnly ? (/^(audio|video|image)\//.test(state.session.mime ?? "") ? "" : t("status.readOnly"))
+    : chosen.editor.manifest.quietStatus ? ""
+    : t("status.ready", { where }),
+  );
+  return true;
+}
+
+async function snapshot(): Promise<DocSnapshot | null> {
+  if (!state.session?.editor) return null;
+  const base = {
+    id: state.session.id,
+    uri: state.session.uri,
+    filename: state.session.filename,
+    formatId: state.session.formatId,
+    encoding: state.session.encoding,
+    updatedAt: Date.now(),
+    nativeUri: state.session.nativeUri ?? null,
+    nativeWritable: !!state.session.nativeWritable,
+  };
+  if (!state.session.binary) return { ...base, text: state.session.editor.getText() };
+  const bytes = await state.session.editor.getBytes?.();
+  if (!bytes) return null;
+  return { ...base, text: "", bytes, binary: true, mime: state.session.mime };
+}
+
+let autosaveBusy = false;
+let storageFullWarned = false;
+function scheduleAutosave(): void {
+  clearTimeout(autosaveTimer);
+  // Read-only viewers (media/image/archive/…) have no unsaved state to recover, and
+  // snapshotting them stores the whole (possibly huge) file in IndexedDB, which crash
+  // recovery would then auto-reopen (a second media player fighting the user's own open).
+  if (state.session?.readOnly) return;
+  // Binary snapshots run the editor's full export; give them a longer debounce.
+  autosaveTimer = setTimeout(() => {
+    if (autosaveBusy) {
+      scheduleAutosave(); // an export is still running; retry after another delay
+      return;
+    }
+    autosaveBusy = true;
+    // Recovery is for unsaved work. A document with nothing unsaved drops its snapshot, so a
+    // saved file is not brought back at the next launch as though its changes had been lost.
+    const cleanId = state.session && !state.session.dirty ? state.session.id : null;
+    void (cleanId ? store.remove(cleanId) : snapshot().then((snap) => (snap ? store.save(snap) : undefined)))
+      .catch((e) => {
+        console.error("autosave failed", e);
+        // Quota exhaustion even after pruning: tell the user once instead of
+        // silently losing crash recovery for the rest of the session.
+        if (isQuotaError(e) && !storageFullWarned) {
+          storageFullWarned = true;
+          engine.notificationSink.error(t("notify.storageFull"));
+        }
+      })
+      .finally(() => {
+        autosaveBusy = false;
+      });
+  }, state.session?.binary ? 3000 : 400);
+}
+
+// --- open / save -------------------------------------------------------------
+
+const mediaFormatForFile = (name: string, mime?: string): string | null => mediaFormatForIn(engine.formats, name, mime);
+
+// Open a File from disk. Archives and media stream from the Blob (listed / played on demand
+// without loading the whole file); everything else reads its bytes as before.
+// False when a later open superseded this one (see mountDoc).
+async function openLocalFile(file: File, scheme: string, handle: FsHandle | null, links?: SessionLinks): Promise<boolean> {
+  const streamFormat = streamFormatFor(engine.formats, file.name, file.type);
+  if (streamFormat) {
+    return mountDoc({
+      blob: file,
+      binary: true,
+      formatId: streamFormat,
+      filename: file.name,
+      encoding: { label: "binary", bom: false },
+      uri: `${scheme}://${file.name}`,
+      fileHandle: handle,
+      mime: file.type || undefined,
+      links,
+    });
+  }
+  return openBuffer(await file.arrayBuffer(), file.name, scheme, handle, file.type, null, links);
+}
+
+/** Opens a score PDF in the score editor (mountDoc's result); null (with a notice when reading
+ *  failed) when it is not one. */
+async function openScorePdf(buffer: ArrayBuffer, filename: string, scheme: string, handle: FsHandle | null, mime?: string, links?: SessionLinks): Promise<boolean | null> {
+  const bytes = new Uint8Array(buffer);
+  // The light sniff first: the full library is 2 MB, and most PDFs are not scores.
+  const sniff = await import("scoredit/sniff").catch(() => null);
+  if (!sniff?.isScorePdf(bytes)) return null;
+  beginLoading(filename);
+  let xml: string;
+  try {
+    const scoredit = await import("scoredit");
+    xml = new XMLSerializer().serializeToString(await scoredit.readPdfScore(bytes));
+  } catch (e) {
+    console.error("score PDF not read", e);
+    endLoading();
+    engine.notificationSink.warn(t("notify.scorePdfFallback"));
+    return null;
+  }
+  pdfScoreXml.set(buffer, xml);
+  return mountDoc({ bytes, binary: true, formatId: "score-pdf", filename, encoding: { label: "binary", bom: false }, uri: `${scheme}://${filename}`, fileHandle: handle, mime, links });
+}
+
+async function openBuffer(
+  buffer: ArrayBuffer,
+  filename: string,
+  scheme: string,
+  handle: FsHandle | null,
+  mime?: string,
+  gzipName: string | null = null,
+  links?: SessionLinks,
+): Promise<boolean> {
+  // Opening a fresh file (anything but drilling into an archive entry) is a new nav root.
+  if (scheme !== "archive") {
+    navStack.length = 0;
+    updateBackBtn();
+  }
+  return runOpenDecision(routeOpen(buffer, filename, mime, engine.formats), { buffer, filename, scheme, handle, gzipName, links });
+}
+
+/** Carries out routeOpen's decision. */
+async function runOpenDecision(
+  decision: OpenDecision,
+  src: { buffer: ArrayBuffer; filename: string; scheme: string; handle: FsHandle | null; gzipName: string | null; links?: SessionLinks | undefined },
+): Promise<boolean> {
+  const { buffer, filename, scheme, handle, gzipName, links } = src;
+  if (decision.scorePdf) {
+    const score = await openScorePdf(buffer, filename, scheme, handle, decision.scorePdf.mime, links);
+    if (score !== null) return score;
+  }
+  const route = decision.route;
+  if (route.kind === "gunzip") {
+    // foo.json.gz opens as foo.json; the wrapper name and handle ride along so Save re-compresses.
+    let inner: Uint8Array;
+    try {
+      inner = await gunzipAsync(new Uint8Array(buffer));
+    } catch (e) {
+      console.error("gunzip failed", e);
+      engine.notificationSink.warn(t("notify.gzipCorrupt"));
+      return runOpenDecision(route.orElse, src);
+    }
+    try {
+      const innerBuf = inner.buffer.slice(inner.byteOffset, inner.byteOffset + inner.byteLength) as ArrayBuffer;
+      return await openBuffer(innerBuf, route.innerName, scheme, handle, undefined, filename, links);
+    } catch (e) {
+      console.error("gunzip failed", e);
+      return runOpenDecision(route.orElse, src);
+    }
+  }
+  if (route.kind === "binary") {
+    const mounted = await mountDoc({
+      bytes: new Uint8Array(buffer),
+      binary: true,
+      formatId: route.formatId,
+      filename,
+      encoding: { label: "binary", bom: false },
+      uri: `${scheme}://${filename}`,
+      fileHandle: handle,
+      mime: route.mime,
+      gzipName: route.keepGzipName ? gzipName : null,
+      links,
+    });
+    if (mounted && route.tooLargeForText) setStatus(t("status.tooLargeForText"));
+    return mounted;
+  }
+  const decoded = decodeBytes(buffer);
+  // A spreadsheet saved as XML or a web page opens in the sheet editor; other XML and pages as before.
+  const sheetExport = await sheetExportFormatFor(new Uint8Array(buffer), filename, (ext) => engine.formats.byExtension(ext).length > 0);
+  const mounted = await mountDoc({
+    text: decoded.text,
+    formatId: sheetExport,
+    filename,
+    encoding: decoded.encoding,
+    uri: `${scheme}://${filename}`,
+    fileHandle: handle,
+    gzipName,
+    srcBytes: buffer,
+    links,
+  });
+  if (mounted && decoded.lossyOnSave) setStatus(t("status.encodingUtf8"));
+  return mounted;
+}
+
+// Replacing the current document (Open / New / drop / Back) must not silently discard
+// unsaved edits; beforeunload only covers leaving the page.
+function confirmDiscard(): boolean {
+  if (!state.session?.dirty) return true;
+  return window.confirm(t("app.discardConfirm"));
+}
+
+/** Default file name for an unnamed document: "untitled" + the format's extension. */
+function suggestedName(): string {
+  const d = state.session?.formatId ? engine.formats.byId(state.session.formatId) : null;
+  const ext = d?.manifest.extensions?.[0] ?? ".txt";
+  return `untitled${ext.startsWith(".") ? ext : `.${ext}`}`;
+}
+
+// Clicking the filename renames the document (archive entries keep their path).
+function renameDoc(): void {
+  if (!state.session || state.session.archive) return;
+  const current = state.session.gzipName ?? state.session.filename ?? "";
+  const input = window.prompt(t("app.saveAsPrompt"), current || suggestedName());
+  if (input === null) return;
+  const name = input.trim();
+  if (!name) return;
+  if (state.session.gzipName) {
+    // Renaming a gz-opened file: keep compressing when the new name stays .gz.
+    if (name.toLowerCase().endsWith(".gz")) {
+      state.session.gzipName = name;
+      state.session.filename = name.slice(0, -3);
+    } else {
+      state.session.gzipName = null;
+      state.session.filename = name;
+    }
+  } else {
+    state.session.filename = name;
+  }
+  updateUI();
+  scheduleAutosave();
+}
+
+/** A file chosen or dropped, with the handle that lets Save write back where it came from. */
+interface Picked {
+  file: File;
+  handle: FsHandle | null;
+}
+
+/**
+ * Several files at once. Audio or video among them, or a playlist file, becomes one queue: the
+ * first file is the document and the rest are handed to the media editor that mounts for it.
+ * Anything else keeps the old rule, that the first file is the one that opens. Returns the one
+ * that opened, so the caller can remember it.
+ */
+async function openSelection(picked: Picked[], scheme: string): Promise<Picked | null> {
+  const [only] = picked;
+  if (!only) return null;
+  const isPlaylist = (f: File): boolean => isPlaylistFile(engine.formats, f.name);
+  const playlist = picked.find((p) => isPlaylist(p.file) && !isSidecarName(p.file.name));
+  const media = picked
+    .filter((p) => !isPlaylist(p.file) && mediaFormatForFile(p.file.name, p.file.type) !== null)
+    .sort((a, b) => naturalCompare(relativePath(a.file), relativePath(b.file)));
+  // One song or film chosen with its lyrics or subtitles opens as that, not as the text file.
+  const sides = picked.some((p) => isSidecarName(p.file.name));
+  const first = picked.length > 1 ? (playlist ?? (media.length > 1 || sides ? media[0] : undefined)) : undefined;
+  if (!first) {
+    await openLocalFile(only.file, scheme, only.handle);
+    return only;
+  }
+  handOverFiles(picked.map((p) => p.file));
+  try {
+    await openLocalFile(first.file, scheme, first.handle);
+  } finally {
+    handOverFiles(null);
+  }
+  return first;
+}
+
+/**
+ * What Android's pickers and share sheet hand over, described and not yet copied. One document
+ * opens as it always did. Several become a queue whose files are copied out of their provider
+ * one at a time, as they play, so a long queue costs the cache one file and not all of them.
+ */
+async function openNativeSelection(docs: NativeDoc[]): Promise<void> {
+  const [only] = docs;
+  if (!only) return;
+  if (docs.length === 1) {
+    await openPicked(await stageDocumentNative(only.uri));
+    return;
+  }
+  const isPlaylist = (d: NativeDoc): boolean => isPlaylistFile(engine.formats, d.name);
+  const media = docs
+    .filter((d) => !isPlaylist(d) && mediaFormatForFile(d.name, d.mime) !== null)
+    .sort((a, b) => naturalCompare(a.name, b.name));
+  const sides = docs.some((d) => isSidecarName(d.name));
+  const first = docs.find((d) => isPlaylist(d) && !isSidecarName(d.name)) ?? (media.length > 1 || sides ? media[0] : undefined);
+  if (!first) {
+    await openPicked(await stageDocumentNative(only.uri));
+    return;
+  }
+  handOverFiles(docs.map((d) => ({ name: d.name, type: d.mime, load: () => stagedBlob(d.uri) })));
+  try {
+    await openPicked(await stageDocumentNative(first.uri), { remember: false });
+  } finally {
+    handOverFiles(null);
+  }
+}
+
+/** Pick a folder and play what is in it. */
+async function openFolderAsPlaylist(): Promise<void> {
+  if (!confirmDiscard()) return;
+  if (isNative()) {
+    const docs = await pickFolderNative();
+    if (!docs.some((d) => mediaFormatForFile(d.name, d.mime) !== null)) {
+      if (docs.length) engine.notificationSink.warn(t("notify.noMediaInFolder"));
+      return;
+    }
+    await openNativeSelection(docs);
+    return;
+  }
+  const files = await pickFolderFiles();
+  if (!files) return;
+  const picked = files.map((file) => ({ file, handle: null }));
+  const hasMedia = picked.some((p) => mediaFormatForFile(p.file.name, p.file.type) !== null);
+  if (!hasMedia) {
+    engine.notificationSink.warn(t("notify.noMediaInFolder"));
+    return;
+  }
+  await openSelection(picked, "upload");
+}
+
+/** Write the playing queue out as an M3U8 playlist, wherever this platform lets a file go. */
+async function savePlaylist(): Promise<void> {
+  const queue = activeQueue();
+  if (!queue) return;
+  const bytes = new TextEncoder().encode(queue.toM3u());
+  const name = queue.suggestedName();
+  try {
+    if (isNative()) {
+      const picked = await createDocumentNative(name, "audio/x-mpegurl");
+      if (picked) await writeDocumentNative(picked.uri, bytes);
+    } else if (window.showSaveFilePicker) {
+      const handle = await window.showSaveFilePicker({ suggestedName: name });
+      const w = await handle.createWritable();
+      await w.write(bytes);
+      await w.close();
+    } else {
+      downloadBytes(bytes, name);
+    }
+  } catch (e) {
+    if ((e as DOMException)?.name !== "AbortError") {
+      console.error("saving the playlist failed", e);
+      engine.notificationSink.error(t("notify.saveFailed"));
+    }
+  }
+}
+
+async function openFile(): Promise<void> {
+  if (!confirmDiscard()) return;
+  if (isNative()) {
+    // Android's document picker rather than the WebView's: its grant can be kept, so Save
+    // writes back to the same document and it can be reopened from the recent list.
+    try {
+      await openNativeSelection(await pickDocumentsNative());
+    } catch (e) {
+      console.error("document picker failed", e);
+      engine.notificationSink.error(t("notify.readFailed", { what: t("notify.documentWord") }));
+    }
+    return;
+  }
+  if (window.showOpenFilePicker) {
+    try {
+      const handles = await window.showOpenFilePicker({ multiple: true });
+      if (!handles.length) return;
+      const picked = await Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle })));
+      const opened = await openSelection(picked, "fs");
+      if (opened?.handle) void rememberRecent({ kind: "handle", name: opened.file.name, handle: opened.handle });
+    } catch (e) {
+      if ((e as DOMException)?.name !== "AbortError") console.error(e);
+    }
+    return;
+  }
+  fileInput.click();
+}
+
+fileInput.addEventListener("change", async () => {
+  const files = [...(fileInput.files ?? [])];
+  fileInput.value = "";
+  if (!files.length) return;
+  await openSelection(files.map((file) => ({ file, handle: null })), "upload");
+});
+
+// Drag-and-drop: dropping a file anywhere on the window opens it (the Open button remains the
+// keyboard path). Only file drags are intercepted, so dragging text within an editor is
+// unaffected. A depth counter tracks enter/leave across nested elements.
+const dropzoneEl = $("dropzone");
+let dragDepth = 0;
+const isFileDrag = (e: DragEvent): boolean => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+window.addEventListener("dragenter", (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  dropzoneEl.classList.add("show");
+});
+window.addEventListener("dragover", (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+});
+window.addEventListener("dragleave", (e) => {
+  if (!isFileDrag(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropzoneEl.classList.remove("show");
+});
+window.addEventListener("drop", async (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  dropzoneEl.classList.remove("show");
+  if (!e.dataTransfer) return;
+  // Read the drop before anything is awaited: its entries are gone once the event returns.
+  const handlesRead = dropHandles<FsHandle & { kind: string }>(e.dataTransfer);
+  const files = await readDropped(e.dataTransfer);
+  if (!files.length) return;
+  if (!confirmDiscard()) return;
+  // Plain files with handles open like the picker's: saved in place and listed as recent.
+  const handles = await handlesRead;
+  if (handles.length === files.length && handles.every((h) => h?.kind === "file")) {
+    const opened = await openSelection(files.map((file, i) => ({ file, handle: handles[i] })), "fs");
+    if (opened?.handle) void rememberRecent({ kind: "handle", name: opened.file.name, handle: opened.handle });
+    return;
+  }
+  await openSelection(files.map((file) => ({ file, handle: null })), "upload");
+});
+
+// Installed-PWA "Open with" (desktop Chromium): the OS hands files declared in the
+// manifest's file_handlers to the launch queue; open the first one with its handle
+// so in-place save works like the picker path.
+interface LaunchParamsLike {
+  files?: FsHandle[];
+}
+
+/**
+ * The in-flight "Open with", published the moment the OS hands a file over and before
+ * anything is awaited. Startup reads it on its way to crash recovery: the launch queue
+ * delivers on its own schedule, and a recovered document must not be mounted over the
+ * file the user actually asked to open. Resolves false if the file could not be read,
+ * which lets boot fall back rather than leave the app with nothing on screen.
+ */
+let launchOpen: Promise<boolean> | null = null;
+
+/**
+ * Started here rather than inside start(), because an "Open with" file can be handed over
+ * before startup gets that far and would otherwise mount its editor against English
+ * strings. Everything that renders waits on this one promise.
+ */
+const i18nReady = initI18n();
+
+(window as { launchQueue?: { setConsumer(cb: (p: LaunchParamsLike) => void): void } }).launchQueue?.setConsumer((params) => {
+  const handles = params.files ?? [];
+  const handle = handles[0];
+  if (!handle) return; // a plain launch of the installed app: no file to open
+  // Already running: the same discard guard a dropped file gets. At boot there is
+  // nothing to discard, and asking before the app has drawn would be its own bug.
+  if (startupDone && !confirmDiscard()) return;
+  launchOpen = (async () => {
+    try {
+      await i18nReady; // before the read, so a failure is reported in the user's language
+      const picked = await Promise.all(handles.map(async (h) => ({ file: await h.getFile(), handle: h })));
+      const opened = await openSelection(picked, "fs");
+      if (opened?.handle) void rememberRecent({ kind: "handle", name: opened.file.name, handle: opened.handle });
+      return true;
+    } catch (e) {
+      // The OS did ask us to open something. Say that it failed rather than showing a
+      // blank document and letting it look as though nothing had been asked for.
+      console.error("launch queue open failed", e);
+      engine.notificationSink.error(t("notify.readFailed", { what: handle.name || t("notify.documentWord") }));
+      return false;
+    }
+  })();
+});
+
+/**
+ * Save to a destination the user picks, then write in place on every later save. False when
+ * they cancelled, so the document stays dirty instead of being called saved.
+ */
+let askingWhereToSave = false;
+async function saveAsNative(s: Session, bytes: Uint8Array, name: string): Promise<boolean> {
+  // A second Save while the sheet is open would open a second one, and the document it
+  // created would be left empty.
+  if (askingWhereToSave) return false;
+  let picked: PickedDocument | null = null;
+  try {
+    askingWhereToSave = true;
+    const desc = s.formatId ? engine.formats.byId(s.formatId) : null;
+    picked = await createDocumentNative(name, desc?.manifest.mimeTypes?.[0] || "application/octet-stream");
+  } catch (e) {
+    // An older app build has no document creator: the share sheet is all there is.
+    console.error("save-as unavailable, offering the share sheet instead", e);
+    return saveBytesNative(bytes, name);
+  } finally {
+    askingWhereToSave = false;
+  }
+  if (!picked) return false; // cancelled
+  try {
+    await writeDocumentNative(picked.uri, bytes);
+  } catch (e) {
+    // The sheet has already created the file: clear it away rather than leave it empty.
+    void deleteDocumentNative(picked.uri);
+    throw e;
+  }
+  s.nativeUri = picked.uri;
+  s.nativeWritable = true;
+  s.filename = picked.name;
+  void rememberRecent({ kind: "android", name: picked.name, uri: picked.uri, key: picked.key });
+  return true;
+}
+
+async function saveFile(): Promise<void> {
+  // The session this save is for, whatever opens while it awaits.
+  const s = state.session;
+  if (!s?.editor) return;
+  const convert = s.editor.saveConverts?.() ?? null;
+  if (convert) {
+    await saveConverted(convert);
+    return;
+  }
+  if (!confirmLossySave()) return;
+  if (s.archive) {
+    await saveIntoArchive(s.archive);
+    return;
+  }
+
+  // A browser writes back only to a file it handed us a handle for. Without one (uploaded,
+  // shared, or newly created) ask where to put it, and keep the handle so later saves write
+  // there. Asked before the document is serialized, because the picker needs the click and
+  // serializing a large document can outlast it.
+  let chosen: FsHandle | null = null;
+  if (!isNative() && !s.fileHandle?.createWritable && window.showSaveFilePicker) {
+    try {
+      chosen = await window.showSaveFilePicker({ suggestedName: s.filename || suggestedName() });
+    } catch (e) {
+      if ((e as DOMException)?.name === "AbortError") return; // dismissed: not a save
+      console.error("save-as picker failed, falling back to a download", e);
+    }
+  }
+
+  // Serializing the document (getBytes / getText / encodeText / gzip) and writing it out
+  // both run under one try: an editor whose export throws must surface an error, not fail
+  // silently and leave the user re-clicking Save on a document that never gets written.
+  let savedText = "";
+  try {
+    let bytes: Uint8Array;
+    // A vault that changed on disk meanwhile (a synced folder) is merged, never written over.
+    const onDisk = async (): Promise<Uint8Array | null> => {
+      const file = isNative() ? (s.nativeUri && s.nativeWritable ? (await reopenDocumentNative(s.nativeUri))?.file : undefined) : chosen ? undefined : await s.fileHandle?.getFile();
+      return file ? new Uint8Array(await file.arrayBuffer()) : null;
+    };
+    if (s.editor.takeDisk) {
+      const disk = await onDisk();
+      if (disk?.length && !(await s.editor.takeDisk(disk))) return;
+    }
+    if (s.binary) {
+      const b = await s.editor.getBytes?.();
+      if (!b) {
+        engine.notificationSink.error(t("notify.cannotSave"));
+        return;
+      }
+      bytes = b;
+    } else {
+      savedText = s.editor.getText();
+      const ctx = await engine.events.runHook("beforeSave", {
+        sessionId: s.id,
+        text: savedText,
+        cancel: false,
+      });
+      if (ctx.cancel) return;
+      bytes = encodeText(savedText, s.encoding);
+    }
+
+    // A document that never had a name: ask for one (with the format's extension), so a
+    // new DOCX/XLSX/PDF doesn't download binary bytes as "untitled.txt".
+    // Both save sheets ask for the name themselves, so the prompt is for neither.
+    const willAskNatively = (isNative() && !(s.nativeUri && s.nativeWritable)) || !!chosen;
+    if (!s.filename) {
+      if (willAskNatively) {
+        s.filename = suggestedName();
+      } else {
+        const input = window.prompt(t("app.saveAsPrompt"), suggestedName());
+        if (input === null) return; // cancelled: don't save
+        s.filename = input.trim() || suggestedName();
+      }
+      updateUI();
+    }
+    let name = s.filename;
+    if (s.gzipName) {
+      // Opened from a gzip wrapper: write back compressed, under the original .gz name.
+      bytes = await gzipAsync(bytes);
+      name = s.gzipName;
+    }
+    const handle = s.fileHandle;
+    if (isNative()) {
+      // A document opened with a write grant is saved in place. Anything else (a new
+      // document, a read-only provider, a file manager that granted only reading) asks
+      // where to put it, and saves in place from then on.
+      if (s.nativeUri && s.nativeWritable) {
+        try {
+          await writeDocumentNative(s.nativeUri, bytes);
+        } catch (e) {
+          console.error("write-back failed, asking for a destination instead", e);
+          if (!(await saveAsNative(s, bytes, name))) return;
+        }
+      } else if (!(await saveAsNative(s, bytes, name))) {
+        return;
+      }
+    } else if (chosen || handle?.createWritable) {
+      const target = chosen ?? handle!;
+      const w = await target.createWritable();
+      await w.write(bytes);
+      await w.close();
+      if (chosen) {
+        s.fileHandle = chosen as unknown as FsHandle;
+        s.filename = chosen.name;
+        void rememberRecent({ kind: "handle", name: chosen.name, handle: chosen });
+      }
+    } else {
+      downloadBytes(bytes, name);
+    }
+    if (s.editor.savedToDisk) {
+      const back = isNative() ? await onDisk() : s.fileHandle ? new Uint8Array(await (await s.fileHandle.getFile()).arrayBuffer()) : null;
+      if (back && (back.length !== bytes.length || back.some((x, i) => x !== bytes[i]))) throw new Error("the saved file does not match");
+      s.editor.savedToDisk(bytes);
+    }
+  } catch (e) {
+    console.error("save failed", e);
+    engine.notificationSink.error(t("notify.saveFailed"));
+    return;
+  }
+
+  if (!s.binary) s.lastSavedText = savedText;
+  s.dirty = false;
+  engine.events.emit("documentSaved", { sessionId: s.id, uri: s.uri ?? "download" });
+  if (s !== state.session) return; // another document is on screen now
+  scheduleAutosave(); // now clean: drops the recovery snapshot through the same queue as a save
+  updateUI();
+  setStatus(t("status.saved"));
+}
+
+/**
+ * Save a document whose own format this view never writes (a spreadsheet read from an XML or web page
+ * export) as a new file, then carry on in that file. The original stays as it was.
+ */
+async function saveConverted(target: { ext: string; mime: string; notice: string | null }): Promise<void> {
+  const current = state.session;
+  const editor = current?.editor;
+  if (!current || !editor) return;
+  const name = `${(current.filename || t("app.untitled")).replace(/\.[^./]*$/, "")}${target.ext}`;
+  if (target.notice && !current.lossAccepted) {
+    if (!window.confirm(t("app.convertSaveConfirm", { notice: target.notice, name }))) return;
+    current.lossAccepted = true;
+  }
+  // Asked before serializing, as saveFile does: the picker needs the click.
+  let chosen: FsHandle | null = null;
+  if (!isNative() && window.showSaveFilePicker) {
+    try {
+      chosen = await window.showSaveFilePicker({ suggestedName: name });
+    } catch (e) {
+      if ((e as DOMException)?.name === "AbortError") return;
+      console.error("save-as picker failed, falling back to a download", e);
+    }
+  }
+  let bytes: Uint8Array | undefined;
+  let picked: PickedDocument | null = null;
+  try {
+    bytes = await editor.getBytes?.();
+    if (!bytes) {
+      engine.notificationSink.error(t("notify.cannotSave"));
+      return;
+    }
+    if (isNative()) {
+      picked = await createDocumentNative(name, target.mime);
+      if (!picked) return;
+      await writeDocumentNative(picked.uri, bytes);
+    } else if (chosen) {
+      const w = await chosen.createWritable();
+      await w.write(bytes);
+      await w.close();
+    } else {
+      downloadBytes(bytes, name);
+    }
+  } catch (e) {
+    console.error("save failed", e);
+    engine.notificationSink.error(t("notify.saveFailed"));
+    return;
+  }
+  const savedName = picked?.name ?? chosen?.name ?? name;
+  const copy = bytes.slice();
+  const links = picked ? { nativeUri: picked.uri, nativeWritable: true } : undefined;
+  const reopened = await openBuffer(copy.buffer as ArrayBuffer, savedName, chosen ? "fs" : "upload", chosen, target.mime, null, links);
+  if (reopened && picked) {
+    void rememberRecent({ kind: "android", name: picked.name, uri: picked.uri, key: picked.key });
+  } else if (chosen) {
+    void rememberRecent({ kind: "handle", name: chosen.name, handle: chosen });
+  }
+  setStatus(t("status.savedAs", { name: savedName }));
+}
+
+/** Before an edited document is written in a format that drops some of it: ask, once per document. */
+function confirmLossySave(): boolean {
+  if (!state.session?.dirty || state.session.lossAccepted) return true;
+  const warnings = state.session.editor?.saveWarnings?.() ?? [];
+  if (!warnings.length) return true;
+  if (!window.confirm(t("app.lossySaveConfirm", { warnings: warnings.join("\n") }))) return false;
+  state.session.lossAccepted = true;
+  return true;
+}
+
+
+// Saving an archive entry rebuilds the archive with the edited entry and writes the whole
+// archive back (in place via the handle on the web, else share/download).
+async function saveIntoArchive(a: ArchiveContext): Promise<void> {
+  if (!state.session?.editor) return;
+  let entryData: Uint8Array;
+  try {
+    const entryBytes = state.session.binary
+      ? ((await state.session.editor.getBytes?.()) ?? new Uint8Array())
+      : encodeText(state.session.editor.getText(), state.session.encoding);
+    // A .gz entry was opened decompressed (openBuffer gunzips it): re-compress on the way
+    // back in. .tar.gz/.tgz entries open as whole archives and stay compressed throughout.
+    entryData =
+      a.path.endsWith(".gz") && !a.path.endsWith(".tar.gz")
+        ? await gzipAsync(new Uint8Array(entryBytes))
+        : new Uint8Array(entryBytes);
+  } catch (e) {
+    console.error("serialize archive entry failed", e);
+    engine.notificationSink.error(t("notify.saveFailed"));
+    return;
+  }
+  let newArchive: Uint8Array;
+  try {
+    // Re-packing needs every entry, so the archive is materialized here (only on save-back,
+    // not on browse). zip/tar/tgz only; libarchive formats have no write path.
+    const archiveBytes = new Uint8Array(await a.archiveBlob.arrayBuffer());
+    const kind = detectArchiveKind(archiveBytes);
+    // Only zip/tar/tgz can be written. A 7z or a RAR reads as zero entries rather than
+    // failing, so going on would write a tar holding only this file over the original and
+    // lose everything else in it. Say so instead; the entry can still be downloaded.
+    if (!kind) {
+      engine.notificationSink.error(t("notify.archiveNotWritable", { name: a.parentName }));
+      return;
+    }
+    const entries = await readArchiveAsync(archiveBytes);
+    const idx = entries.findIndex((e) => e.name === a.path);
+    if (idx >= 0) entries[idx]!.data = entryData;
+    else entries.push({ name: a.path, data: entryData });
+    newArchive = await writeArchiveAsync(kind, entries);
+  } catch (e) {
+    console.error("re-pack archive failed", e);
+    engine.notificationSink.error(t("notify.saveFailed"));
+    return;
+  }
+  try {
+    if (isNative()) {
+      await saveBytesNative(newArchive, a.parentName);
+    } else if (a.parentHandle?.createWritable) {
+      const w = await a.parentHandle.createWritable();
+      await w.write(newArchive);
+      await w.close();
+    } else {
+      downloadBytes(newArchive, a.parentName);
+    }
+  } catch (e) {
+    console.error("archive save failed", e);
+    engine.notificationSink.error(t("notify.saveFailed"));
+    return;
+  }
+  // Keep the archive + the back-target current so a later edit or "back" sees it.
+  const updated = new Blob([newArchive as BlobPart]);
+  a.archiveBlob = updated;
+  const top = navStack[navStack.length - 1];
+  if (top?.binary) {
+    top.blob = updated;
+    top.bytes = undefined;
+  }
+  if (!state.session.binary) state.session.lastSavedText = state.session.editor.getText();
+  state.session.dirty = false;
+  updateUI();
+  setStatus(t("status.savedToArchive", { name: a.parentName }));
+}
+
+// Return to the archive (or other document) the current entry was opened from.
+/** Close the document and return to the start screen. Its recovery copy goes too, or a reload would reopen it. */
+async function closeDocument(): Promise<void> {
+  if (!confirmDiscard()) return;
+  navStack.length = 0;
+  updateBackBtn();
+  const id = state.session?.id;
+  if (id) await store.remove(id).catch(() => undefined);
+  await mountDoc({ text: "", filename: null, encoding: { label: "utf-8", bom: false } });
+}
+
+async function goBack(): Promise<void> {
+  if (!confirmDiscard()) return;
+  const snap = navStack.pop();
+  updateBackBtn();
+  if (!snap) return;
+  await mountDoc(
+    snap.binary
+      ? {
+          // An archive opened by streaming carries its Blob (no bytes); everything else has bytes.
+          blob: snap.blob ?? null,
+          bytes: snap.blob ? null : (snap.bytes ?? new Uint8Array()),
+          binary: true,
+          formatId: snap.formatId,
+          filename: snap.filename,
+          encoding: snap.encoding,
+          mime: snap.mime,
+          fileHandle: snap.fileHandle,
+          uri: snap.filename ? `back://${snap.filename}` : null,
+        }
+      : {
+          text: snap.text ?? "",
+          filename: snap.filename,
+          formatId: snap.formatId,
+          encoding: snap.encoding,
+          fileHandle: snap.fileHandle,
+          uri: snap.filename ? `back://${snap.filename}` : null,
+        },
+  );
+}
+
+/** One Android back step: fullscreen, then an open popup, then the document; false on the start screen. */
+function androidBack(): boolean {
+  if (document.fullscreenElement) {
+    void document.exitFullscreen();
+    return true;
+  }
+  if (viewSwitcher.isPopoverOpen()) {
+    viewSwitcher.closePopover();
+    return true;
+  }
+  if (palette.isOpen()) {
+    closePalette();
+    return true;
+  }
+  const layer = [...document.querySelectorAll<HTMLElement>(".modal")].some((m) => !m.hidden) || toolUi.isPanelOpen();
+  if (layer) {
+    // The open dialog or panel closes on Escape like on desktop.
+    (document.activeElement ?? document).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return true;
+  }
+  // An editor's own dialog closes on Escape too.
+  const dialog = document.querySelector<HTMLElement>(".ot-pcd-card");
+  if (dialog) {
+    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return true;
+  }
+  if (state.session?.editor?.back?.()) return true;
+  if (navStack.length) {
+    void goBack();
+    return true;
+  }
+  if (!welcomeEl) {
+    void closeDocument();
+    return true;
+  }
+  return false;
+}
+
+// --- new document (format chosen up front) -----------------------------------
+
+function openNewDialog(): void {
+  newDialog.open();
+}
+
+/** Carries out the New dialog's choice. */
+async function createFromDialog(c: NewChoice): Promise<void> {
+  if (c.score) {
+    navStack.length = 0;
+    updateBackBtn();
+    void mountDoc({ binary: true, bytes: c.score, filename: null, encoding: { label: "utf-8", bom: false }, formatId: "mscz", editorId: "score", docOptions: {}, created: true });
+    return;
+  }
+  await createNew(c.formatId, c);
+}
+
+/** Create a blank document of a format (null = plain text) and open it in its editor. */
+async function createNew(
+  formatId: string | null,
+  o: { paper: Paper; orient: "portrait" | "landscape"; paginated: boolean; direction: "ltr" | "rtl" | "vertical" },
+): Promise<void> {
+  const { paper, orient, paginated, direction } = o;
+  const descriptor = formatId ? engine.formats.byId(formatId) : null;
+  navStack.length = 0; // a new document is a fresh nav root
+  updateBackBtn();
+
+  // Binary formats (docx/odt/sheets/pdf) need a real blank file, opened in their editor.
+  if (descriptor?.manifest.binary && formatId) {
+    const bytes = await blankTemplate(formatId, paper, orient, direction);
+    if (!bytes) {
+      engine.notificationSink.error(t("notify.formatLoadFailed", { format: formatId }));
+      return;
+    }
+    void mountDoc({
+      binary: true,
+      bytes,
+      filename: null,
+      encoding: { label: "utf-8", bom: false },
+      formatId,
+      editorId: descriptor.manifest.defaultEditor ?? null,
+      docOptions: { paginated },
+      created: true,
+    });
+    return;
+  }
+
+  // Text formats start blank in the text editor; the View switcher offers richer surfaces.
+  // Exception: formats that opt into blankInDefaultEditor (e.g. subtitles) open a new blank
+  // straight in their native editor, since that surface is the whole point of the format.
+  const blankEditor =
+    descriptor?.manifest.blankInDefaultEditor && descriptor.manifest.defaultEditor
+      ? descriptor.manifest.defaultEditor
+      : engine.fallbackEditorId;
+  void mountDoc({
+    text: "",
+    filename: null,
+    encoding: { label: "utf-8", bom: false },
+    formatId,
+    editorId: blankEditor,
+    created: true,
+  });
+}
+
+// --- opening indicator -------------------------------------------------------
+
+/** A large document is read in one synchronous pass, during which the page cannot paint. Opening
+    anything used to leave the previous screen frozen with no sign that work was happening. */
+let loadingEl: HTMLElement | null = null;
+let loadingTimer = 0;
+function beginLoading(name: string | null): void {
+  endLoading();
+  // Not shown at all for a quick open, so ordinary files do not flash a spinner.
+  loadingTimer = window.setTimeout(() => showLoading(name), 250);
+}
+function showLoading(name: string | null): void {
+  window.clearTimeout(loadingTimer);
+  if (loadingEl) return;
+  const el = document.createElement("div");
+  el.className = "ot-loading";
+  el.setAttribute("role", "status");
+  const label = document.createElement("span");
+  label.className = "ot-loading-label";
+  label.textContent = name ? t("loading.openingFile", { name }) : t("loading.opening");
+  el.append(document.createElement("span"), label);
+  (el.firstElementChild as HTMLElement).className = "ot-loading-spinner";
+  editorEl.appendChild(el);
+  loadingEl = el;
+}
+/** Show now and let it paint, before work that blocks the main thread. */
+async function paintLoading(name: string | null): Promise<void> {
+  showLoading(name);
+  await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+}
+function endLoading(): void {
+  window.clearTimeout(loadingTimer);
+  loadingEl?.remove();
+  loadingEl = null;
+}
+
+// --- start screen ------------------------------------------------------------
+
+let welcomeEl: HTMLElement | null = null;
+
+// Word and spreadsheets first: the documents people most often start from scratch.
+const QUICK_NEW = (): QuickNew[] => [
+  { id: "docx", label: t("welcome.docx"), ext: "DOCX", tint: "#2b579a" },
+  { id: "xlsx", label: t("welcome.xlsx"), ext: "XLSX", tint: "#217346" },
+  { id: "pdf", label: t("welcome.pdf"), ext: "PDF", tint: "#d93025" },
+  { id: "markdown", label: t("welcome.md"), ext: "MD", tint: "#7c3aed" },
+  { id: null, label: t("welcome.txt"), ext: "TXT", tint: "#64748b" },
+];
+
+function showWelcome(recent?: RecentView[]): void {
+  hideWelcome();
+  const s = getSettings();
+  welcomeEl = renderWelcome(
+    t,
+    QUICK_NEW(),
+    {
+      openRecent: (id) => void openRecent(id),
+      forgetRecent: (id) => void forgetRecentFile(id),
+      open: () => void openFile(),
+      newDialog: () => openNewDialog(),
+      create: (id) => void createNew(id, { paper: s.pageSize as Paper, orient: "portrait", paginated: s.paginated, direction: "ltr" }),
+      palette: () => openPalette(),
+      dismiss: () => { hideWelcome(); state.session?.editor?.focus(); },
+    },
+    { native: isNative(), mac: /Mac|iPhone|iPad/.test(navigator.platform), recent },
+  );
+  editorEl.appendChild(welcomeEl);
+  document.getElementById("app")?.classList.add("ot-starting");
+  if (!recent) void refreshWelcomeRecent();
+}
+
+/** Only what this platform can reopen: Android documents in the app, file handles in the browser. */
+async function usableRecent(): Promise<RecentEntry[]> {
+  const native = isNative();
+  try {
+    return (await listRecent()).filter((e) => (native ? e.kind === "android" : e.kind === "handle"));
+  } catch {
+    return [];
+  }
+}
+
+const RECENT_TINT: Record<string, string> = { DOCX: "#2b579a", DOC: "#2b579a", ODT: "#2b579a", XLSX: "#217346", XLS: "#217346", ODS: "#217346", CSV: "#217346", PDF: "#d93025", MD: "#7c3aed" };
+
+function recentView(e: RecentEntry): RecentView {
+  const ext = (e.name.includes(".") ? e.name.split(".").pop()! : "").toUpperCase().slice(0, 4) || "FILE";
+  return { id: e.id, name: e.name, ext, tint: RECENT_TINT[ext] ?? "#64748b", when: relativeTime(e.openedAt) };
+}
+
+function relativeTime(at: number): string {
+  const rtf = new Intl.RelativeTimeFormat(getLocale(), { numeric: "auto" });
+  const mins = Math.round((at - Date.now()) / 60000);
+  if (mins === 0) return rtf.format(0, "second"); // "now", not "this minute"
+  if (Math.abs(mins) < 60) return rtf.format(mins, "minute");
+  const hours = Math.round(mins / 60);
+  if (Math.abs(hours) < 24) return rtf.format(hours, "hour");
+  const days = Math.round(hours / 24);
+  if (Math.abs(days) < 30) return rtf.format(days, "day");
+  return new Date(at).toLocaleDateString(getLocale());
+}
+
+async function refreshWelcomeRecent(): Promise<void> {
+  const list = await usableRecent();
+  if (welcomeEl && list.length) showWelcome(list.map(recentView));
+}
+
+async function openPicked(picked: PickedDocument, opts: { source?: string; remember?: boolean } = {}): Promise<void> {
+  await openLocalFile(picked.file, opts.source ?? "content", null, { nativeUri: picked.uri, nativeWritable: picked.writable });
+  // A grant that dies with this run would leave a recent entry that cannot be reopened.
+  if (opts.remember !== false) {
+    void rememberRecent({ kind: "android", name: picked.name, uri: picked.uri, key: picked.key });
+  }
+}
+
+async function openRecent(id: string): Promise<void> {
+  const entry = await getRecent(id);
+  if (!entry || !confirmDiscard()) return;
+  const gone = async (): Promise<void> => {
+    await forgetRecentFile(id);
+    engine.notificationSink.warn(t("welcome.recentGone", { name: entry.name }));
+  };
+  try {
+    if (entry.kind === "android") {
+      const picked = await reopenDocumentNative(entry.uri);
+      if (!picked) return gone();
+      await openPicked(picked);
+      return;
+    }
+    // The click is the gesture a browser needs before it will grant access again.
+    const h = entry.handle;
+    let perm = (await h.queryPermission?.({ mode: "readwrite" })) ?? "granted";
+    if (perm !== "granted") perm = (await h.requestPermission?.({ mode: "readwrite" })) ?? "denied";
+    if (perm !== "granted") return; // the user said no: leave the entry for another time
+    const file = await h.getFile();
+    await openLocalFile(file, "fs", h as unknown as FsHandle);
+    void rememberRecent({ kind: "handle", name: file.name, handle: h });
+  } catch (e) {
+    console.error("recent file reopen failed", e);
+    await gone();
+  }
+}
+
+async function forgetRecentFile(id: string): Promise<void> {
+  const entry = await forgetRecent(id).catch(() => undefined);
+  if (entry?.kind === "android") void forgetDocumentNative(entry.uri);
+  if (welcomeEl) showWelcome((await usableRecent()).map(recentView));
+}
+
+function hideWelcome(): void {
+  welcomeEl?.remove();
+  welcomeEl = null;
+  document.getElementById("app")?.classList.remove("ot-starting");
+}
+
+// --- editor switching (text is the canonical hand-off) -----------------------
+
+async function changeEditor(
+  editorId: string,
+  opts: { force?: boolean; remember?: boolean } = {},
+): Promise<void> {
+  if (!state.session?.editor || (editorId === state.session.editorId && !opts.force)) return;
+  // Switch protocol: serialize current model to canonical text, then remount. The
+  // hook lets future tools veto or warn on a lossy hand-off. Binary formats have no text,
+  // so carry the current bytes across the switch (e.g. image viewer -> image editor);
+  // otherwise the new editor receives no image and fails to load.
+  const from = state.session;
+  const text = state.session.editor.getText();
+  const switchBytes = state.session.binary ? ((await state.session.editor.getBytes?.()) ?? null) : null;
+  if (state.session !== from) return; // another document opened meanwhile
+  const carry = carryOver(from);
+  const ctx = await engine.events.runHook("willChangeEditor", {
+    sessionId: state.session.id,
+    toEditor: editorId,
+    cancel: false,
+  });
+  if (ctx.cancel || state.session !== from) return;
+  // Remembered as the choice for this format, unless the switch was not the person's:
+  // following a collaboration session into its editor must not rewrite their default.
+  if (state.session.formatId && opts.remember !== false) {
+    prefs[state.session.formatId] = editorId;
+    savePrefs();
+  }
+  const switched = await mountDoc({
+    text,
+    bytes: switchBytes,
+    binary: state.session.binary,
+    mime: state.session.mime,
+    filename: state.session.filename,
+    encoding: state.session.encoding,
+    uri: state.session.uri,
+    fileHandle: state.session.fileHandle,
+    formatId: state.session.formatId,
+    editorId,
+    carry,
+    forceFresh: opts.force,
+  });
+  if (switched) updateUI();
+}
+
+// --- wire up -----------------------------------------------------------------
+
+// Surface notifications visibly (they previously only reached the console) in an assertive
+// aria-live region so errors are seen and announced by screen readers.
+const toastEl = $("toast");
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function showToast(msg: string, kind: "info" | "warn" | "error"): void {
+  toastEl.textContent = msg;
+  toastEl.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.className = "toast";
+    toastEl.textContent = "";
+  }, 5000);
+}
+engine.notificationSink = {
+  info: (m) => { console.info("[omnitext]", m); showToast(m, "info"); },
+  warn: (m) => { console.warn("[omnitext]", m); showToast(m, "warn"); },
+  error: (m) => { console.error("[omnitext]", m); showToast(m, "error"); },
+};
+// Before any AI feature fetches its model, ask once and remember (Settings > AI downloads).
+installRemoteConsent((m) => showToast(m, "info"));
+// In the build that packages the Tesseract engine, OCR loads it from here, not from the CDN.
+installBundledOcrEngine();
+
+const HOST_ALT_KEYS: Record<string, () => void> = {
+  KeyN: () => openNewDialog(),
+  KeyW: () => void closeDocument(),
+  KeyF: () => void openFolderAsPlaylist(),
+  Comma: () => settingsDialog.open(),
+};
+
+// Global editor shortcuts. Cmd/Ctrl+S saves and Cmd/Ctrl+O opens, overriding the browser's
+// "save page"/"open file" so the app owns them (richdoc leaves save to the host).
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+  // Plain Cmd/Ctrl+N belongs to the browser (new window), so New document adds Alt.
+  // Editors ignore every Alt combination, so Cmd/Ctrl+Alt is the host's own namespace.
+  if (e.altKey) {
+    const run = HOST_ALT_KEYS[e.code];
+    if (run) { e.preventDefault(); run(); }
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === "s") { e.preventDefault(); void saveFile(); }
+  else if (k === "o") { e.preventDefault(); void openFile(); }
+  else if (k === "k") { e.preventDefault(); palette.isOpen() ? closePalette() : openPalette(); }
+  else if (k === "p") { e.preventDefault(); printDoc(); }
+});
+
+// Print / Save-as-PDF: print CSS (app.css @media print) hides the app chrome and prints
+// only the editor surface, so the browser's print dialog can render or save it to PDF.
+//
+// An editor that virtualizes hands over a full rendering first. Print takes the DOM as it
+// finds it, and a surface holding only the visible rows printed only those: a long text
+// file came out as its first page. The sheet is emptied again afterwards so it never
+// shows on screen or ages into a stale copy of a document that has since changed.
+/** Resolves when the app is on screen again, i.e. the system print UI is done with it. */
+function backFromPrintUi(): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => {
+      document.removeEventListener("visibilitychange", onVisible);
+      clearTimeout(timer);
+      resolve();
+    };
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") finish();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    // Printing may never hide the app at all, and the sheet is invisible on screen, so a
+    // long stop is a safety net rather than a deadline anyone waits on.
+    const timer = setTimeout(finish, 120_000);
+  });
+}
+
+function printDoc(): void {
+  void (async () => {
+    // A document that is already printable (a PDF) goes to the printer as itself. How it
+    // gets there is the host's business, because it differs: a frame of its own in the
+    // browser, Android's printer in the app. Either failing falls through to the surface.
+    const file = await state.session?.editor?.printableFile?.();
+    if (file) {
+      const name = state.session?.filename ?? "document.pdf";
+      if (isNative() ? await printFileNative(file.bytes, name) : await printPdfBytes(file.bytes)) return;
+    }
+    await printSurface();
+  })();
+}
+
+function printSurface(): Promise<void> {
+  return printDocument(state.session?.editor?.printable?.() ?? null, {
+    fill: (sheet) => (sheet ? printSheetEl.replaceChildren(sheet) : printSheetEl.replaceChildren()),
+    useSheet: (on) => document.documentElement.classList.toggle("printing-sheet", on),
+    print: async () => {
+      if (await printNative(state.session?.filename ?? t("notify.documentWord"))) {
+        await backFromPrintUi(); // the system reads the page after that call returns
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        window.addEventListener("afterprint", () => resolve(), { once: true });
+        window.print();
+      });
+    },
+  });
+}
+
+// --- export ------------------------------------------------------------------
+
+/** What the current editor can export the document as. */
+function exportTargets(): ExportTarget[] {
+  try {
+    return state.session?.editor?.exports?.() ?? [];
+  } catch {
+    return [];
+  }
+}
+
+const exportEntry = (target: ExportTarget): PaletteEntry => ({ label: t("app.exportAs", { format: target.label }), run: () => void exportAs(target) });
+
+/** Writes the document in another format, as a new file beside it; the open one stays as it is. */
+async function exportAs(target: ExportTarget): Promise<void> {
+  let pill: HTMLElement | null = null;
+  const progress = (f: number) => {
+    if (!pill) {
+      pill = document.createElement("div");
+      pill.className = "ot-export-progress";
+      pill.setAttribute("role", "status");
+      document.body.append(pill);
+    }
+    pill.textContent = t("app.exporting", { format: target.label, percent: String(Math.round(f * 100)) });
+  };
+  try {
+    const out = await target.build(progress);
+    if (out === null) return;
+    const bytes = typeof out === "string" ? new TextEncoder().encode(out) : out;
+    const base = (state.session?.filename ?? t("app.untitled")).replace(/\.[^./]*$/, "");
+    await saveFileAs(bytes, `${base}${target.suffix ?? ""}${target.ext}`, target.mime);
+  } catch (e) {
+    console.error("export failed", e);
+    engine.notificationSink.error(t("app.exportFailed", { message: e instanceof Error ? e.message : String(e) }));
+  } finally {
+    (pill as HTMLElement | null)?.remove();
+  }
+}
+
+/** One format goes straight out; several are offered in the palette. */
+function exportDoc(): void {
+  const targets = exportTargets();
+  if (targets.length === 1) void exportAs(targets[0]!);
+  else if (targets.length) openPalette(targets.map(exportEntry));
+}
+
+exportBtn.addEventListener("click", exportDoc);
+
+$("btn-new").addEventListener("click", openNewDialog);
+$("btn-open").addEventListener("click", () => void openFile());
+$("btn-save").addEventListener("click", () => void saveFile());
+printBtn.addEventListener("click", printDoc);
+// An editor whose own print button cannot work on this platform routes it here instead
+// (richdoc in the app: its print opens a window and calls window.print(), which a WebView
+// does not implement). One print path, whichever button was pressed.
+backBtn.addEventListener("click", () => void goBack());
+$("btn-close").addEventListener("click", () => void closeDocument());
+// --- encoding pill: shows the decode in use; click re-decodes the original bytes ----
+initEncodingPill(encBtnEl, () => (state.session?.srcBytes && !state.session.binary ? state.session.encoding.label : null), (enc) => void reopenWithEncoding(enc));
+async function reopenWithEncoding(enc: string): Promise<void> {
+  if (!state.session?.srcBytes) return;
+  if (!confirmDiscard()) return; // re-decoding replaces any unsaved edits
+  const src = state.session.srcBytes;
+  const dec = decodeBytes(src, enc);
+  const mounted = await mountDoc({
+    text: dec.text,
+    filename: state.session.filename,
+    encoding: dec.encoding,
+    uri: state.session.uri,
+    fileHandle: state.session.fileHandle,
+    formatId: state.session.formatId,
+    gzipName: state.session.gzipName,
+    srcBytes: src,
+  });
+  if (mounted && dec.lossyOnSave) setStatus(t("status.encodingUtf8"));
+}
+
+filenameEl.addEventListener("click", renameDoc);
+filenameEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    renameDoc();
+  }
+});
+const newDialog = initNewDialog({ formats: NEW_FORMATS, confirmDiscard, create: createFromDialog });
+
+// --- install dialog (…/#install) --------------------------------------------
+initInstall({ trapModalTab, ready: i18nReady });
+
+// --- settings dialog ---------------------------------------------------------
+// The dialog itself lives in settings-dialog.ts; what a setting means to the running
+// document is decided here.
+const settingsDialog = initSettingsDialog({
+  trapModalTab,
+  // Surfaces that sample colors at mount (CodeMirror and friends) only pick up a new
+  // palette by being rebuilt. Binary/read-only editors (media, image, PDF, ...) draw
+  // their own chrome, so remounting them is pointless and would restart playback.
+  onThemeChanged: () => remountForTheme(),
+});
+const remountForTheme = (): void => {
+  if (state.session?.editorId && !state.session.binary) void changeEditor(state.session.editorId, { force: true });
+};
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  applyDocumentCanvas();
+  if (getSettings().theme === "system") remountForTheme();
+});
+
+// --- command palette (Cmd/Ctrl+K) ---------------------------------------------
+// One searchable list over everything actionable: core actions, every command in
+// the engine registry (tools contribute there), and the current document's views.
+const palette = createPalette();
+const openPalette = (entries?: PaletteEntry[]): void => palette.open(entries ?? paletteEntries());
+const closePalette = (): void => palette.close();
+
+function paletteEntries(): PaletteEntry[] {
+  const out: PaletteEntry[] = [
+    { label: t("app.newDocument"), hint: shortcutLabel("Ctrl+Alt+N"), run: () => openNewDialog() },
+    { label: t("app.open"), hint: shortcutLabel("Ctrl+O"), run: () => void openFile() },
+    { label: t("app.save"), hint: shortcutLabel("Ctrl+S"), run: () => void saveFile() },
+    { label: t("app.print"), hint: shortcutLabel("Ctrl+P"), run: () => printDoc() },
+    { label: t("app.close"), hint: shortcutLabel("Ctrl+Alt+W"), run: () => void closeDocument() },
+    { label: t("app.settings"), hint: shortcutLabel("Ctrl+Alt+,"), run: () => settingsDialog.open() },
+    { label: t("app.openFolder"), hint: shortcutLabel("Ctrl+Alt+F"), run: () => void openFolderAsPlaylist() },
+  ];
+  if (activeQueue()) out.push({ label: t("app.savePlaylist"), run: () => void savePlaylist() });
+  out.push(...exportTargets().map(exportEntry));
+  for (const cmd of engine.commands.list()) out.push({ label: cmd.title, hint: cmd.keybinding ? shortcutLabel(cmd.keybinding) : undefined, run: () => void cmd.run() });
+  for (const c of state.viewChoices) {
+    const id = c.editor.manifest.id;
+    if (id === state.session?.editorId) continue;
+    out.push({ label: `${t("app.view")} : ${editorLabel(id)}`, run: () => void changeEditor(id) });
+  }
+  return out;
+}
+
+// Show the save-state dot's meaning as a brief tooltip: on tap (touch has no hover) and on
+// keyboard focus (no hover either), so keyboard users get the same hint.
+let dirtyTip: HTMLElement | null = null;
+let dirtyTipTimer: ReturnType<typeof setTimeout> | undefined;
+const showDirtyTip = () => {
+  if (!dirtyTip) {
+    dirtyTip = document.createElement("div");
+    dirtyTip.className = "ot-tip";
+    document.body.appendChild(dirtyTip);
+  }
+  dirtyTip.textContent = dirtyEl.title;
+  const r = dirtyEl.getBoundingClientRect();
+  dirtyTip.style.left = `${r.left}px`;
+  dirtyTip.style.top = `${r.bottom + 6}px`;
+  dirtyTip.hidden = false;
+  clearTimeout(dirtyTipTimer);
+  dirtyTipTimer = setTimeout(() => {
+    if (dirtyTip) dirtyTip.hidden = true;
+  }, 2200);
+};
+const hideDirtyTip = () => {
+  clearTimeout(dirtyTipTimer);
+  if (dirtyTip) dirtyTip.hidden = true;
+};
+dirtyEl.addEventListener("click", showDirtyTip);
+dirtyEl.addEventListener("focus", showDirtyTip);
+dirtyEl.addEventListener("blur", hideDirtyTip);
+
+window.addEventListener("beforeunload", (e) => {
+  if (state.session?.dirty && !openingExternal()) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
+// --- workspace + UI providers for tools, then register tools -----------------
+
+engine.workspace = createWorkspace({
+  mountDoc,
+  openBuffer,
+  changeEditor,
+  confirmDiscard,
+  print: printDoc,
+  exportFile(name, bytes) {
+    // Save/share an in-memory file (e.g. extract one archive entry).
+    if (isNative()) void saveBytesNative(bytes, name);
+    else {
+      downloadBytes(bytes, name);
+      // A browser download can be silent (no prompt, no bar), so say it happened.
+      setStatus(t("status.downloaded", { name }));
+    }
+  },
+  forget: (id) => store.remove(id),
+  pushNav(snapshot) {
+    navStack.push(snapshot);
+    updateBackBtn();
+  },
+  updateUI,
+  setStatus,
+  scheduleAutosave,
+});
+engine.ui = toolUi.ui;
+
+// --- startup: an "Open with" file, else crash recovery, else a blank doc ------
+
+// A file shared to the installed PWA via the OS share sheet: the service worker caught
+// the POST, stashed the file in a cache, and redirected here with a marker. Returns true
+// if one was opened. The marker is cleared from the URL either way so a reload does not
+// re-open the same file.
+async function maybeOpenSharedFile(): Promise<boolean> {
+  if (!location.search.includes("share-target") || typeof caches === "undefined") return false;
+  history.replaceState(null, "", location.pathname);
+  try {
+    const cache = await caches.open("omnitext-share");
+    const res = await cache.match("shared-file");
+    if (!res) return false;
+    await cache.delete("shared-file");
+    const blob = await res.blob();
+    if (!blob.size) return false;
+    const name = decodeURIComponent(res.headers.get("X-Filename") ?? "shared");
+    const type = res.headers.get("Content-Type") ?? "";
+    // As a File through openLocalFile, so a shared video or archive streams from the blob
+    // rather than being read into memory whole.
+    await openLocalFile(new File([blob], name, type ? { type } : {}), "intent", null);
+    return true;
+  } catch (e) {
+    console.error("shared file open failed", e);
+    return false;
+  }
+}
+
+// Open a file handed to us via the OS "Open with"; returns true if one was pending.
+// It goes through openLocalFile, the same path a dropped file takes, so a video or an archive
+// streams from the staged copy instead of being read into memory whole.
+let startupDone = false;
+async function maybeOpenPendingFile(): Promise<boolean> {
+  let opened;
+  try {
+    opened = await getOpenedFile();
+  } catch (e) {
+    // The OS did ask us to open something. Say that it failed rather than showing a blank
+    // document and letting it look as though nothing had been asked for.
+    const name = e instanceof OpenedFileError ? e.filename : "";
+    console.error("opened-file read failed", e);
+    engine.notificationSink.error(t("notify.readFailed", { what: name || t("notify.documentWord") }));
+    return false;
+  }
+  if (!opened) {
+    const shared = takeSharedSelection();
+    if (!shared) return false;
+    if (startupDone && !confirmDiscard()) return true; // declined: the shared files are dropped
+    try {
+      await openNativeSelection(shared);
+    } catch (e) {
+      console.error("shared files open failed", e);
+      engine.notificationSink.error(t("notify.readFailed", { what: t("notify.documentWord") }));
+    }
+    return true;
+  }
+  // Already running: the launch queue's discard guard. Declined, the file is dropped and the
+  // current document (and its recovery copy) stays.
+  if (startupDone && !confirmDiscard()) return true;
+  // Opened from the file explorer with write access: the same link a picked document gets,
+  // so Save writes back to the file rather than offering a copy to share.
+  if (opened.uri && opened.writable) {
+    const key = opened.key || opened.uri;
+    await openPicked({ ...opened, uri: opened.uri, key, writable: true }, { source: "intent", remember: opened.persisted });
+  } else {
+    await openLocalFile(opened.file, "intent", null);
+  }
+  return true;
+}
+
+async function start(): Promise<void> {
+  await i18nReady;
+  applyDom(); // resolve the static [data-i18n] attributes in index.html
+  for (const [id, keys] of [["btn-new", "Ctrl+Alt+N"], ["btn-open", "Ctrl+O"], ["btn-save", "Ctrl+S"], ["btn-print", "Ctrl+P"], ["btn-close", "Ctrl+Alt+W"], ["btn-settings", "Ctrl+Alt+,"]] as const) {
+    const b = $(id);
+    b.title = `${b.title} (${shortcutLabel(keys)})`;
+  }
+  engine.registerTool(historyTool); // registered after i18n so its button title is translated
+  engine.registerTool(collabTool);
+  void SessionStore.requestPersistent();
+  void store.prune(state.session?.id ?? null).catch(() => undefined); // old crash-recovery snapshots go at boot
+
+  // Fullscreen (a video, a slideshow) should own the whole screen on the phone: the
+  // WebView leaves the system bars on top of it unless the app is told to hide them.
+  document.addEventListener("fullscreenchange", () => void setImmersive(!!document.fullscreenElement));
+
+  // Android back steps out one level (fullscreen, a popup, the document); false lets the app close.
+  window.omnitextBack = androidBack;
+
+  // A file opened while the app is already running arrives on the next resume; pull it then.
+  document.addEventListener("visibilitychange", () => {
+    if (startupDone && document.visibilityState === "visible") void maybeOpenPendingFile();
+  });
+
+  // A file shared to the app, or one it was launched with via "Open with", wins over
+  // crash recovery, whichever of them finishes first.
+  await bootDocument<DocSnapshot>({
+    osOpen: () => launchOpen,
+    openers: [maybeOpenSharedFile, maybeOpenPendingFile],
+    loadSnapshot: async () => {
+      try {
+        return (await store.loadLatest()) ?? null;
+      } catch (e) {
+        console.error("recovery load failed", e);
+        return null;
+      }
+    },
+    mountSnapshot: mountRecovered,
+    mountBlank: async () => void (await mountDoc({ text: "", filename: null, encoding: { label: "utf-8", bom: false } })),
+  });
+  startupDone = true;
+}
+
+/** Put the crash-recovery snapshot back on screen; false if there was nothing to restore. */
+async function mountRecovered(last: DocSnapshot): Promise<boolean> {
+  // A recovered read-only viewer (media/image/archive) has nothing to restore; skip it
+  // so it does not auto-reopen a large file that collides with the users own open.
+  const recDesc = last.formatId ? engine.formats.byId(last.formatId) : null;
+  const recReadOnly = !!(recDesc && engine.resolve(recDesc)?.editor?.manifest?.readOnly);
+  // Recovered work from a picked Android document still saves back to that document, and is
+  // unsaved by definition, or it would not have been kept.
+  const native = last.nativeUri ? { links: { nativeUri: last.nativeUri, nativeWritable: !!last.nativeWritable }, startDirty: true } : {};
+  if (last.binary && last.bytes?.length && !recReadOnly) {
+    await mountDoc({
+      bytes: last.bytes,
+      binary: true,
+      filename: last.filename,
+      encoding: last.encoding,
+      uri: last.uri,
+      formatId: last.formatId,
+      mime: last.mime,
+      recovered: true,
+      sessionId: last.id,
+      ...native,
+    });
+    return true;
+  }
+  if (last.text) {
+    await mountDoc({
+      text: last.text,
+      filename: last.filename,
+      encoding: last.encoding,
+      uri: last.uri,
+      formatId: last.formatId,
+      recovered: true,
+      sessionId: last.id,
+      ...native,
+    });
+    return true;
+  }
+  return false;
+}
+
+void start();
+
+// PWA service worker: production web builds only. The Capacitor app ships its
+// assets locally and the dev server must never be cached.
+if (import.meta.env.PROD && !isNative() && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      settingsDialog.setRegistration(reg);
+      const announce = (worker: ServiceWorker | null) => {
+        worker?.addEventListener("statechange", () => {
+          if (worker.state === "installed" && navigator.serviceWorker.controller)
+            showToast(t("notify.updateReady"), "info");
+        });
+      };
+      announce(reg.installing);
+      reg.addEventListener("updatefound", () => announce(reg.installing));
+    }).catch((e) => console.warn("[omnitext] service worker registration failed", e));
+  });
+
+  // Another window let a new build in, so this one is now the odd one out: its cached
+  // chunks are gone from the new cache. Say so before a lazy import fails.
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if ((e.data as { type?: string } | null)?.type === "omnitext-activated" && !settingsDialog.isApplyingUpdate())
+      showToast(t("notify.updateApplied"), "info");
+  });
+}

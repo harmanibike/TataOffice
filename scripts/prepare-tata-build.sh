@@ -515,3 +515,105 @@ grep -q 'WordRibbonGroup("Riwayat")' "$UPSTREAM/src/editors/word/WordEditorScree
 grep -q 'WordRibbonGroup("Huruf")' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
 grep -q 'WordRibbonGroup("Paragraf")' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
 echo "Applied functional Writer ribbon groups for wide workspaces."
+
+# Fourth adaptive-layout increment: organize the existing Sheets actions into
+# named ribbon groups on wide windows. Phone controls remain a compact strip.
+python3 - "$UPSTREAM/src/shared/ui/GridEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+
+helper = '''@Composable
+private fun GridRibbonGroup(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600
+    if (wideWorkspace) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(KernRadius.innerSmall))
+                .background(KernTheme.colors.sunken.copy(alpha = 0.42f))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { content() }
+            Text(title, style = KernType.meta, color = KernTheme.colors.textMid)
+        }
+    } else {
+        content()
+    }
+}
+
+'''
+marker = "@OptIn(ExperimentalMaterial3Api::class)\n@Composable\nfun GridEditorScreen("
+if source.count(marker) != 1:
+    raise SystemExit("GridEditorScreen: cannot locate unique composable declaration")
+if "private fun GridRibbonGroup(" not in source:
+    source = source.replace(marker, helper + marker, 1)
+
+replacement = '''EditorToolbar {
+                        GridRibbonGroup("Riwayat") {
+                            ToolbarButton(KernIcons.Undo, "Urungkan", onClick = {}, enabled = false)
+                            ToolbarButton(KernIcons.Redo, "Ulangi", onClick = {}, enabled = false)
+                        }
+                        GridRibbonGroup("Sisipkan") {
+                            ToolbarButton(KernIcons.Plus, "Sisipkan baris", onClick = onAddRow, label = "Baris")
+                            ToolbarButton(KernIcons.Plus, "Sisipkan kolom", onClick = onAddColumn, label = "Kolom")
+                        }
+                        GridRibbonGroup("Data") {
+                            ToolbarButton(KernIcons.Sort, "Urutkan", onClick = {}, enabled = false)
+                            ToolbarButton(KernIcons.Filter, "Filter", onClick = {}, enabled = false)
+                        }
+                    }'''
+
+# Replace each existing EditorToolbar block with brace-aware extraction. There
+# are two copies after the earlier narrow/wide placement patch.
+occurrences = []
+cursor = 0
+while True:
+    start = source.find("EditorToolbar {", cursor)
+    if start < 0:
+        break
+    open_brace = source.find("{", start)
+    depth = 0
+    end = None
+    for i in range(open_brace, len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    if end is None:
+        raise SystemExit("GridEditorScreen: unmatched EditorToolbar braces")
+    line_start = source.rfind("\\n", 0, start) + 1
+    indent = source[line_start:start]
+    occurrences.append((start, end, indent))
+    cursor = end
+
+if len(occurrences) != 2:
+    raise SystemExit(f"GridEditorScreen: expected two responsive toolbar copies, found {len(occurrences)}")
+
+for start, end, indent in reversed(occurrences):
+    block = replacement.replace("\\n", "\\n" + indent)
+    source = source[:start] + block + source[end:]
+
+if source.count('GridRibbonGroup("Riwayat")') != 2:
+    raise SystemExit("GridEditorScreen: ribbon group insertion count mismatch")
+if source.count('GridRibbonGroup("Sisipkan")') != 2:
+    raise SystemExit("GridEditorScreen: insert group insertion count mismatch")
+path.write_text(source)
+PY
+
+grep -q 'private fun GridRibbonGroup' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+grep -q 'GridRibbonGroup("Sisipkan")' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+echo "Applied functional Sheets ribbon groups for wide workspaces."
+

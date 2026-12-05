@@ -14,21 +14,20 @@ Proposed application ID: `com.tata.office`.
 
 All selected editor code and required native libraries must be packaged inside this APK. No separate editor APKs, module downloads, account, API, or mandatory network connection. The app is offline-first.
 
-## Important upstream suitability correction (2026-12-05)
+## Upstream suitability audit (2026-12-05)
 
-The initial mapping of Mahay **Taratasy** to Tata Writer was incorrect. Upstream's own README identifies Taratasy as a PDF workbench / Acrobat-like PDF application, not a Word processor. Its source and dependencies are PDF-specific. **Do not use Taratasy as Tata Writer.**
+- **Taratasy is not Tata Writer.** Upstream describes it as a PDF workbench / Acrobat-like application, not a Word processor. Do not import it as Writer.
+- **Tabilao is a plausible Sheets candidate.** Upstream describes it as an Excel-style spreadsheet editor with formulas, formatting, charts, PivotTables, and XLSX support.
+- **Seho is a plausible Slides candidate.** Upstream describes it as a PowerPoint-style presentation editor with PPTX open/save, slide layouts, shapes, media, transitions, and animations. Upstream labels it early development / alpha.
+- **Tata Writer remains unresolved.** A separate genuine Word-processing engine/project with DOCX editing must be selected.
 
-Audit details: [UPSTREAM-COMPATIBILITY-AUDIT.md](UPSTREAM-COMPATIBILITY-AUDIT.md).
-
-Taratasy could only be considered later as a separate PDF utility if the product scope changes. The Writer requirement remains open: select a genuine Word-processing project/engine with DOCX support, Android feasibility, acceptable offline behavior, and a compatible license.
-
-Before treating Mahay Tabilao and Seho as Tata Sheets and Tata Slides, verify their actual feature scope and formats from upstream documentation and source. Do not assume the earlier mapping is correct without that check.
+Detailed evidence and source links: [UPSTREAM-COMPATIBILITY-AUDIT.md](UPSTREAM-COMPATIBILITY-AUDIT.md).
 
 ## Single-app integration constraint
 
 Mahay upstream provides separate native Android apps, not a ready-made combined Office app. Their Android entry points each export `android_main` and start their own `eframe::run_native` loop. They cannot simply be linked unchanged into one Android host.
 
-A shared-host refactor would be needed even if a selected editor is otherwise suitable. Do not attempt that refactor for Taratasy as a Writer solution.
+A shared-host refactor may be needed for the selected Mahay modules. Audit their actual app boundaries, JNI symbols, event loops, Android activity lifecycle, file picker/save flow, clipboard, persistence, and recovery before implementation. Shared egui/eframe dependencies alone do not prove that the app modules can be embedded safely.
 
 ## Tata identity and platform constraints
 
@@ -43,10 +42,10 @@ A shared-host refactor would be needed even if a selected editor is otherwise su
 
 ## Required selection and validation gates
 
-1. Identify one genuinely suitable engine/project for Word, spreadsheet, and presentation editing.
-2. Verify DOCX, XLSX, and PPTX support separately; document compatibility gaps.
-3. Verify license, Android embedding, native dependencies, file picker/save flow, and offline behavior.
-4. Determine whether a single Android host can run the selected editor modules without conflicting JNI entry points or event loops.
+1. Select a genuine offline Word-processing engine/project with DOCX editing support.
+2. Verify Tabilao XLSX and Seho PPTX feature coverage and limitations.
+3. Verify licenses, Android embedding, native dependencies, file picker/save flow, and offline behavior for each selected module.
+4. Prove a single Android host can run selected editor modules without conflicting JNI entry points or event loops.
 5. Import only the required source and licenses into `mahay-native`.
 6. Build one arm64-v8a APK with all three editors inside it.
 7. Test create/open/edit/save for representative DOCX, XLSX, and PPTX files, including formatting, formulas, images, tables, and slides.

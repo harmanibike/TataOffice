@@ -46,3 +46,17 @@ This is deliberately a first, limited increment:
 - Writer and Sheets have not yet received adaptive tablet shells.
 - The change is applied in the CI checkout of the pinned Kern submodule; it is not yet a persistent fork of the upstream editor source.
 - Build success and runtime behavior must be checked from the next Actions run before treating this as validated.
+
+
+## Second implementation increment — Writer and Sheets toolbar placement
+
+Commit: `1624d0748b618d61c25e1db365a1a639439311e8`
+
+The CI preparation script now applies two additional width-based changes to the pinned upstream source:
+
+- Shared `EditorChrome` places its toolbar in the upper command area when the available window width is at least 600 dp; on narrower windows it retains the bottom toolbar. This affects Writer and other screens using the shared chrome. Slides already supplies its own toolbar placement for wide workspaces.
+- `GridEditorScreen` (used by Sheets) moves its existing command strip above the sheet controls on wide windows and keeps it below the grid on narrow windows.
+
+This is a first adaptive placement pass, not yet a complete Microsoft Office desktop ribbon. The available commands remain limited to the upstream controls; Sheets Undo/Redo, Sort, and Filter are still disabled in the pinned source. The patch is guarded against unexpected upstream source changes.
+
+Validation: GitHub Actions run [47471040872](https://github.com/harmanibike/TataOffice/actions/runs/47471040872) was queued after the change. Do not treat the change as build-verified until the patch step and APK compilation both pass.

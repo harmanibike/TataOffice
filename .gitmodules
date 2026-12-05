@@ -1,0 +1,3 @@
+[submodule "kern-upstream"]
+	path = kern-upstream
+	url = https://github.com/verycareful/kern-android.git

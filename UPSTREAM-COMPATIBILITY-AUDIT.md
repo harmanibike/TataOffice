@@ -49,3 +49,15 @@ Tabilao and Seho are also separate Rust workspaces with their own app/UI crates 
 ## Current project status
 
 No Mahay editor source has been imported into Tata Office. No combined APK has been built. The existing Kotlin/Compose starter remains a prototype shell; its Writer screen edits plain text and saves `.txt`, not DOCX.
+
+## Additional Android entry-point audit
+
+The Tabilao Android entry point at `apps/tabilao/apps/tabilao-android/src/android.rs` creates a `SheetApp`, configures Android file-picker and clipboard services, wraps it in a private `Shell`, and starts its own `eframe::run_native` loop.
+
+The Seho Android entry point at `apps/seho/apps/seho-android/src/android.rs` creates a `SlideApp`, configures presentation/media/file services and recovery/settings, wraps it in a private `Shell`, and starts its own `eframe::run_native` loop. Its Android manifest dependencies also include `cpal` and `seho-media`, which need review for audio output, ABI support, and APK size.
+
+Consequently, all three selected-or-considered Mahay Android apps independently own an `android_main` entry point and eframe loop. A combined APK cannot be produced by merely adding their three Rust cdylibs to one Gradle app. The integration needs a shared Rust Android host and an explicit way to switch the app implementation while preserving each module's services and lifecycle. This is a substantial upstream refactor, not a simple Gradle configuration change.
+
+Exact Android source:
+- https://github.com/raantss18/mahay/blob/main/apps/tabilao/apps/tabilao-android/src/android.rs
+- https://github.com/raantss18/mahay/blob/main/apps/seho/apps/seho-android/src/android.rs

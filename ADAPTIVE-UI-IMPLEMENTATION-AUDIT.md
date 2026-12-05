@@ -35,3 +35,14 @@ This audit checks the pinned Kern source used by the Tata Office CI build:
 ## Scope guard
 
 This audit is documentation only. It does not claim that adaptive UI code has been implemented or that a new APK contains tablet layouts. All source changes must be applied to the pinned Kern working tree used by CI, then validated by a successful build.
+
+
+## First implementation increment (CI-time patch)
+
+The build preparation script now patches the actual pinned Slides editor so its existing compact/side-rail workspace is selected by `LocalConfiguration.current.screenWidthDp >= 600`, rather than portrait/landscape orientation. This means a portrait tablet can use the wide layout, while split-screen/resizable windows can fall back to compact when their available width shrinks.
+
+This is deliberately a first, limited increment:
+- It reuses the existing Slides side-rail layout; it is not yet the full desktop-style ribbon and persistent thumbnail pane.
+- Writer and Sheets have not yet received adaptive tablet shells.
+- The change is applied in the CI checkout of the pinned Kern submodule; it is not yet a persistent fork of the upstream editor source.
+- Build success and runtime behavior must be checked from the next Actions run before treating this as validated.

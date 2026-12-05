@@ -473,11 +473,14 @@ private fun WordRibbonGroup(
 }
 
 '''
-marker = "@Composable\\nprivate fun WordToolbar("
-if source.count(marker) != 1:
+toolbar_decl = source.find("private fun WordToolbar(")
+if toolbar_decl < 0 or source.find("private fun WordToolbar(", toolbar_decl + 1) >= 0:
     raise SystemExit("WordEditorScreen: expected one WordToolbar declaration")
+composable_start = source.rfind("@Composable", 0, toolbar_decl)
+if composable_start < 0:
+    raise SystemExit("WordEditorScreen: cannot locate WordToolbar composable annotation")
 if "private fun WordRibbonGroup(" not in source:
-    source = source.replace(marker, helper + marker, 1)
+    source = source[:composable_start] + helper + source[composable_start:]
 
 start = source.index("    EditorToolbar {", source.index("private fun WordToolbar("))
 end = source.index("\\n    }", start) + len("\\n    }")

@@ -1,30 +1,39 @@
 # Tata Office
 
-Tata Office is planned as one lightweight, offline-first Android office suite containing three editors:
+Tata Office is planned as one native Android office suite containing three editors:
 
-- **Tata Writer** — word processing, based on the Mahay Taratasy engine
-- **Tata Sheets** — spreadsheets, based on the Mahay Tabilao engine
-- **Tata Slides** — presentations, based on the Mahay Seho engine
+- **Tata Writer** — Word documents
+- **Tata Sheets** — spreadsheets
+- **Tata Slides** — presentations
 
 ## Product direction
 
 - One Android APK and one app identity: `com.tata.office`
-- All three editor modules included in the APK; no separate editor APKs or runtime module downloads
+- All three editors included; no separate editor APKs or runtime module downloads
 - Offline-first; no account or API required
-- Local file access through Android Storage Access Framework
+- Local document access
 - Minimum Android 8.0 (API 26)
 - Keep dependencies and memory use modest, especially on 4 GB RAM devices
 
-## Current status
+## Current engineering status
 
-The `mahay-native` branch contains the initial Kotlin/Jetpack Compose Android starter and the single-APK integration design documents. The Mahay editors have **not yet been imported or integrated**. No combined APK has been built or device-tested.
+The `mahay-native` branch contains the original Kotlin/Jetpack Compose starter and the earlier Mahay integration design.
 
-Mahay upstream currently ships Taratasy, Tabilao and Seho as separate native Android apps. Tata Office therefore needs a custom shared-host refactor; simply combining the upstream APKs is not sufficient.
+The `kern-native-evaluation` branch records a source audit of **Kern Android**, currently the leading single-project native candidate because it already has Word, spreadsheet, and PowerPoint editor screens in one offline Android app.
+
+**Important:** Kern is licensed AGPL-3.0, is in early alpha, and has not yet been imported into Tata Office. Its APK/RAM footprint on the Redmi 14C is not verified. PowerPoint editing is also partial: some slide decorations are read-only. No combined Tata Office APK has been built.
 
 See:
-- [Single APK architecture](SINGLE-APK-ARCHITECTURE.md)
-- [Native implementation plan](NATIVE-IMPLEMENTATION-PLAN.md)
+- [Native engine candidate audit](NATIVE-ENGINE-CANDIDATE-AUDIT.md)
+- [Previous single-APK architecture](SINGLE-APK-ARCHITECTURE.md)
+- [Previous native implementation plan](NATIVE-IMPLEMENTATION-PLAN.md)
 
-## Build the current starter
+## Branch safety
 
-Open the project in Android Studio and let Gradle sync. Use JDK 17. This builds only the current starter shell; it does not yet provide the three working editors.
+- `main` is unchanged.
+- `mahay-native` is retained as the previous implementation path.
+- `kern-native-evaluation` is an isolated review branch.
+
+## Build status
+
+The existing Tata Office starter can be built with JDK 17, but it does not yet contain working Word, Sheets, or Slides editors. The Kern source review is not a build result. No APK or device test is claimed.

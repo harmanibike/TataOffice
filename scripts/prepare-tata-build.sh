@@ -349,23 +349,16 @@ if source.count(anchor) != 1:
     raise SystemExit("GridEditorScreen: expected one zoom state declaration")
 source = source.replace(anchor, anchor + "    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600\n", 1)
 
-toolbar = """                    EditorToolbar {
-                        ToolbarButton(KernIcons.Undo, "Undo", onClick = {}, enabled = false)
-                        ToolbarButton(KernIcons.Redo, "Redo", onClick = {}, enabled = false)
-                        ToolbarSeparator()
-                        ToolbarButton(KernIcons.Plus, "Insert row", onClick = onAddRow, label = "Row")
-                        ToolbarButton(KernIcons.Plus, "Insert column", onClick = onAddColumn, label = "Col")
-                        ToolbarSeparator()
-                        ToolbarButton(KernIcons.Sort, "Sort", onClick = {}, enabled = false)
-                        ToolbarButton(KernIcons.Filter, "Filter", onClick = {}, enabled = false)
-                    }
-"""
-if source.count(toolbar) != 1:
-    raise SystemExit("GridEditorScreen: expected the grid command strip exactly once")
-source = source.replace(toolbar, "                    if (!wideWorkspace) {\n" + toolbar + "                    }\n", 1)
+import re
+pattern = r"(?m)^                    EditorToolbar \{\n.*?^                    \}"
+matches = list(re.finditer(pattern, source, re.S))
+if len(matches) != 1:
+    raise SystemExit(f"GridEditorScreen: expected one command strip, found {len(matches)}")
+toolbar = matches[0].group(0)
+source = source[:matches[0].start()] + "                    if (!wideWorkspace) {\n" + toolbar + "\n                    }" + source[matches[0].end():]
 
 anchor = "                else -> Column(Modifier.fillMaxSize()) {\n                    val revealKey"
-replacement = "                else -> Column(Modifier.fillMaxSize()) {\n                    if (wideWorkspace) {\n" + toolbar + "                    }\n                    val revealKey"
+replacement = "                else -> Column(Modifier.fillMaxSize()) {\n                    if (wideWorkspace) {\n" + toolbar + "\n                    }\n                    val revealKey"
 if source.count(anchor) != 1:
     raise SystemExit("GridEditorScreen: expected content column anchor exactly once")
 source = source.replace(anchor, replacement, 1)

@@ -18,11 +18,16 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
+
+      - name: Set up Rust with WebAssembly target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -33,7 +38,14 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
+      - name: Build PDF and presentation engines
+        env:
+          INSTALL_WASM_BINDGEN: "1"
+        run: sh scripts/build-craftbridge.sh
+
       - name: Build web application
+        env:
+          CRAFTBRIDGE_DIR: vendor/craftbridge
         run: npm run build
 
       - name: Sync Capacitor Android project

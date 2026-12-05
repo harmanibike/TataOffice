@@ -1,0 +1,52 @@
+name: Kern upstream baseline build
+
+on:
+  push:
+    branches: [ "kern-native-evaluation" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Build pinned Kern Android source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Tata Office with pinned upstream submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Verify pinned upstream revision
+        shell: bash
+        run: |
+          test "$(git -C kern-upstream rev-parse HEAD)" = "f3530e84337695b8fcd18280b4c621edc3febf0b"
+          test -f kern-upstream/LICENSE
+          grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" kern-upstream/LICENSE
+
+      # First pass validates the Android/Kotlin app build. The upstream PDF
+      # bridge is intentionally not compiled in this baseline; PDF native
+      # packaging will be evaluated separately before any feature pruning.
+      - name: Build upstream debug APK
+        working-directory: kern-upstream
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload baseline APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kern-upstream-baseline-debug
+          path: kern-upstream/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

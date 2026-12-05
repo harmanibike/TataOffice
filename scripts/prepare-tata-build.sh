@@ -271,3 +271,40 @@ for filename, replacements in patches.items():
 print("Applied Indonesian editor toolbar labels.")
 PY
 
+
+
+# First adaptive-layout increment: Slides chooses its compact/side-rail workspace
+# from the available window width, not the device orientation. This responds to
+# portrait tablets, split-screen, and resizable windows as configuration width changes.
+python3 - "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = """    // Phones only for now, so orientation is the whole story. In landscape a bottom bar
+    // would take a third of the height, so the controls move to a side rail instead and
+    // the chrome's bottom slot is left empty.
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+"""
+new = """    // Choose the wide workspace from the available window width, not orientation.
+    // This also adapts to portrait tablets, split-screen, and resizable windows.
+    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600
+"""
+if source.count(old) != 1:
+    raise SystemExit("Expected the original Slides orientation-only layout selector exactly once")
+source = source.replace(old, new, 1)
+source = source.replace("toolbar = if (landscape) null else ({ PptToolbar(vm, onShowSlides = { showSlides = true }) }),",
+                        "toolbar = if (wideWorkspace) null else ({ PptToolbar(vm, onShowSlides = { showSlides = true }) }),", 1)
+source = source.replace("SlideEditor(vm, hue, landscape, onShowSlides = { showSlides = true }, modifier = modifier)",
+                        "SlideEditor(vm, hue, wideWorkspace, onShowSlides = { showSlides = true }, modifier = modifier)", 1)
+if "val landscape = LocalConfiguration.current.orientation" in source:
+    raise SystemExit("Orientation-only Slides selector remains")
+if source.count("wideWorkspace") != 3:
+    raise SystemExit("Expected exactly three wideWorkspace references after patch")
+path.write_text(source)
+PY
+
+grep -q 'val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt"
+grep -q 'SlideEditor(vm, hue, wideWorkspace' "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt"
+echo "Applied first width-adaptive Slides workspace increment."

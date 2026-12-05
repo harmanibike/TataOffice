@@ -6,7 +6,7 @@ Status: architecture planning / repository inspection. Mahay source has not yet 
 
 Tata Office will be **one Android APK** containing all three editors. Users install one app and choose an editor from the Tata Office home screen:
 
-- **Tata Writer** — word processing; based on Mahay Soratra.
+- **Tata Writer** — word processing; based on Mahay Taratasy.
 - **Tata Sheets** — spreadsheets; based on Mahay Tabilao.
 - **Tata Slides** — presentations; based on Mahay Seho.
 
@@ -51,7 +51,7 @@ Source: https://github.com/raantss18/mahay
 
 Import only what the three selected apps and the shared host require:
 
-- `apps/soratra`
+- `apps/taratasy`
 - `apps/tabilao`
 - `apps/seho`
 - required crates under `libs/core`

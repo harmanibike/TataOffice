@@ -60,3 +60,30 @@ The CI preparation script now applies two additional width-based changes to the 
 This is a first adaptive placement pass, not yet a complete Microsoft Office desktop ribbon. The available commands remain limited to the upstream controls; Sheets Undo/Redo, Sort, and Filter are still disabled in the pinned source. The patch is guarded against unexpected upstream source changes.
 
 Validation: GitHub Actions run [47471040872](https://github.com/harmanibike/TataOffice/actions/runs/47471040872) was queued after the change. Do not treat the change as build-verified until the patch step and APK compilation both pass.
+
+
+## Third implementation increment — tablet-readable toolbar labels
+
+Commit: `12dbe854244a970ca7f4906df2be5e08c21de503` with validation-guard correction in `b3bddc27b48f80018500788c79a2436561211b83`.
+
+The shared `ToolbarButton` now derives a visible label from its content description on wide workspaces when no explicit short label is supplied. Existing explicit labels remain unchanged. Narrow workspaces retain the icon-first compact presentation.
+
+Validation: GitHub Actions run [47474413609](https://github.com/harmanibike/TataOffice/actions/runs/47474413609) completed successfully, including the source preparation step, Kotlin/Gradle debug APK compilation, and artifact upload. The `tata-office-debug` artifact was uploaded on 2026-12-05 and expires 2026-12-19.
+
+## Current verified scope and remaining work
+
+Verified in the build:
+- Width-aware placement of the shared Writer toolbar.
+- Width-aware placement of the Sheets command strip.
+- Width-aware compact/side-rail choice in Slides.
+- Descriptive toolbar labels on wide workspaces.
+- Existing Indonesian labels and Tata Office application ID.
+
+Not yet implemented:
+- A true tabbed desktop ribbon with functional File/Home/Insert/Layout/Review/View tabs and grouped commands.
+- Persistent Writer outline/navigation and contextual formatting panes.
+- Sheets name box, expanded formula workflow, and tablet task pane. The current selected-cell reference/value bar already exists; it is not yet a full desktop formula bar.
+- Persistent Slides thumbnail pane and contextual formatting pane.
+- Runtime validation on a physical tablet, split-screen, keyboard/mouse, and large documents.
+
+Next implementation should add real ribbon tabs only when each tab can expose actual supported commands; do not create decorative or inert tabs. Continue to apply changes through `scripts/prepare-tata-build.sh` until the upstream editor source is vendored into Tata Office.

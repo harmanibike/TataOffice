@@ -87,3 +87,28 @@ Not yet implemented:
 - Runtime validation on a physical tablet, split-screen, keyboard/mouse, and large documents.
 
 Next implementation should add real ribbon tabs only when each tab can expose actual supported commands; do not create decorative or inert tabs. Continue to apply changes through `scripts/prepare-tata-build.sh` until the upstream editor source is vendored into Tata Office.
+
+
+## Fourth implementation increment — Writer ribbon groups
+
+Commit: `309b2d45ade0ee57f071a8e731375ac2886fe57e`.
+
+The CI preparation script now groups the existing Writer commands into named ribbon sections on wide windows:
+- **Riwayat** — Undo and Redo.
+- **Huruf** — Bold, Italic, Underline, Strikethrough, font size, and text colour.
+- **Paragraf** — paragraph style, alignment, bullets, numbering, and indent controls.
+
+The groups collapse back to their existing compact command sequence on narrow windows. This is a real grouping of existing actions, not a set of placeholder tab buttons.
+
+Validation: GitHub Actions run [47478595481](https://github.com/harmanibike/TataOffice/actions/runs/47478595481) completed successfully, including source preparation, Kotlin/Gradle debug APK compilation, and artifact upload on 2026-12-05.
+
+## Fifth implementation increment — Sheets ribbon groups (validation pending)
+
+Commit: `2579138897e25e489a2c9c159799cc2d8fec8ad6`.
+
+The preparation script now groups the existing Sheets command strip into:
+- **Riwayat** — Undo/Redo remain disabled because the pinned upstream editor has no wired actions.
+- **Sisipkan** — functional row and column insertion.
+- **Data** — Sort and Filter remain disabled because the pinned upstream editor has no wired actions.
+
+The groups are intended to appear as labeled sections on wide windows and retain the compact sequence on phones. This patch must not be called build-verified until Actions run [47479215130](https://github.com/harmanibike/TataOffice/actions/runs/47479215130) completes successfully. The existing disabled actions are intentionally not presented as functional.

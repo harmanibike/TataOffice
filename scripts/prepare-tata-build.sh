@@ -736,3 +736,86 @@ grep -q 'onClick = onUndo, enabled = canUndo' "$UPSTREAM/src/shared/ui/GridEdito
 echo "Implemented spreadsheet cell-edit Undo/Redo and connected ribbon actions."
 
 
+
+
+# Sixth increment: give spreadsheet canvases a clean white, thin-gridline
+# appearance and use the document format hue (Excel green) for selection,
+# formula reference, caret, and save-state accents instead of the global brand.
+python3 - "$UPSTREAM/src/shared/ui/GridEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+
+def replace_once(old: str, new: str, label: str) -> None:
+    global source
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"Grid theme: expected one {label}, found {count}")
+    source = source.replace(old, new, 1)
+
+# Column and row headers remain neutral; only the active header gets a soft
+# green/format tint. Grid cells remain white with the existing hairline border.
+replace_once(
+    '.background(if (selected) colors.accentSoft else colors.sunken)',
+    '.background(if (selected) hue.copy(alpha = if (colors.dark) 0.20f else 0.12f) else colors.sunken)',
+    "selected header background",
+)
+replace_once(
+    'color = if (selected) colors.accent else colors.textMid,',
+    'color = if (selected) hue else colors.textMid,',
+    "selected header text",
+)
+replace_once(
+    'selected -> colors.accentSoft',
+    'selected -> hue.copy(alpha = if (colors.dark) 0.20f else 0.12f)',
+    "selected cell background",
+)
+replace_once(
+    '.border(width = if (selected) 2.dp else 0.5.dp, color = if (selected) colors.accent else colors.borderSoft)',
+    '.border(width = if (selected) 2.dp else 0.5.dp, color = if (selected) hue else colors.borderSoft)',
+    "selected cell outline",
+)
+
+# Keep the formula/name bar white and make its reference label and insertion
+# caret use the spreadsheet's green identity.
+start = source.index('private fun CellReferenceBar(')
+end = source.index('\n@Composable', start + 1)
+bar = source[start:end]
+if bar.count('color = colors.accent') != 1:
+    raise SystemExit("Grid theme: expected one formula reference accent")
+bar = bar.replace('color = colors.accent', 'color = hue', 1)
+if bar.count('SolidColor(colors.accent)') != 1:
+    raise SystemExit("Grid theme: expected one formula caret accent")
+bar = bar.replace('SolidColor(colors.accent)', 'SolidColor(hue)', 1)
+source = source[:start] + bar + source[end:]
+
+# The top status and save action should follow the active spreadsheet hue too.
+start = source.index('fun GridEditorScreen(')
+end = source.index('\n@Composable\nprivate fun SheetBar', start)
+screen = source[start:end]
+if screen.count('subtitleColor = if (dirty) KernTheme.colors.accent else null') != 1:
+    raise SystemExit("Grid theme: expected one dirty subtitle accent")
+screen = screen.replace(
+    'subtitleColor = if (dirty) KernTheme.colors.accent else null',
+    'subtitleColor = if (dirty) hue else null',
+    1,
+)
+if screen.count('tint = if (dirty) KernTheme.colors.accent else null') != 1:
+    raise SystemExit("Grid theme: expected one save button accent")
+screen = screen.replace(
+    'tint = if (dirty) KernTheme.colors.accent else null',
+    'tint = if (dirty) hue else null',
+    1,
+)
+source = source[:start] + screen + source[end:]
+
+path.write_text(source)
+PY
+
+grep -q 'selected -> hue.copy(alpha = if (colors.dark) 0.20f else 0.12f)' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+grep -q 'color = if (selected) hue else colors.textMid' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+grep -q 'SolidColor(hue)' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+grep -q 'subtitleColor = if (dirty) hue else null' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+echo "Applied minimalist light spreadsheet canvas and green format accents."

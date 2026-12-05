@@ -87,6 +87,25 @@ Use Android's Storage Access Framework for local file access. Opening, creating,
 10. Measure APK size, installed size, cold-start time, idle RAM and RAM while editing realistic documents. Do not claim WPS-level lightness until measured on the target phone.
 11. Only after the build and device tests pass, prepare a pull request / reviewed merge into `main`.
 
+
+## Initial entry-point inspection (2026-12-05)
+
+Inspected the upstream Android entry-point files and build notes on the current Mahay main branch:
+
+- The current Writer source path is `apps/taratasy/apps/taratasy-android/src/android.rs` (the current upstream tree uses **Taratasy**; older planning notes called this Soratra).
+- Sheets uses `apps/tabilao/apps/tabilao-android/src/android.rs`.
+- Slides uses `apps/seho/apps/seho-android/src/android.rs`.
+- Each Android entry point exports an `android_main` symbol and independently calls `eframe::run_native(...)`.
+- Each app creates its own app-specific `Shell` implementing `eframe::App`, with its own file-picker, persistence, recovery, and service wiring.
+- Upstream's build script builds one Android cdylib per app and packages it into a separate Gradle flavour. The Java GameActivity shell and `mahay-android` crate are shared, but the editor entry points are not currently exposed as embeddable modules.
+- The three unchanged Android entry points therefore cannot simply be linked together as-is: they export the same Android entry-point symbol and each assumes ownership of the single eframe application loop.
+
+### Integration consequence
+
+The single-APK direction remains the confirmed product requirement, but the current upstream layout is **not plug-and-play** for it. The next engineering task is to refactor each editor's app construction and `eframe::App` implementation into a reusable Rust module, then add one Tata Android entry point that owns the GameActivity/eframe loop and selects the active editor. This needs a proof-of-concept build before importing the complete upstream source.
+
+The initial PoC should first embed one editor behind the Tata host, then add the second and third editors one at a time. Preserve each editor's services (document picker, save picker, clipboard, recovery, settings) and test switching/lifecycle behavior. If eframe cannot safely switch app implementations within one host, document the technical blocker and test an alternate shared event-loop architecture before proceeding.
+
 ## Known risks
 
 - Combining three separate native eframe/GameActivity applications into one host requires custom Rust/JNI/Android integration.

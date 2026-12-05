@@ -424,3 +424,89 @@ PY
 grep -q 'val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/shared/ui/KernComponents.kt"
 grep -q 'Text(displayLabel,' "$UPSTREAM/src/shared/ui/KernComponents.kt"
 echo "Applied tablet-readable labels to shared editor toolbar actions."
+
+
+# Fourth adaptive-layout increment: turn the existing Writer commands into
+# genuine tablet ribbon groups. Every control remains wired to its real ViewModel
+# action; phones keep the existing single-row compact toolbar.
+python3 - "$UPSTREAM/src/editors/word/WordEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+import_line = "import androidx.compose.ui.platform.LocalConfiguration"
+if import_line not in source:
+    anchor = "import androidx.compose.ui.text.TextStyle\\n"
+    if source.count(anchor) != 1:
+        raise SystemExit("WordEditorScreen: cannot locate import insertion point")
+    source = source.replace(anchor, anchor + import_line + "\\n", 1)
+
+helper = '''
+/** A labeled command group on wide workspaces; a transparent pass-through on phones. */
+@Composable
+private fun WordRibbonGroup(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600
+    if (wideWorkspace) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(KernRadius.innerSmall))
+                .background(KernTheme.colors.sunken.copy(alpha = 0.42f))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { content() }
+            Text(title, style = KernType.meta, color = KernTheme.colors.textMid)
+        }
+    } else {
+        content()
+    }
+}
+
+'''
+marker = "@Composable\\nprivate fun WordToolbar("
+if source.count(marker) != 1:
+    raise SystemExit("WordEditorScreen: expected one WordToolbar declaration")
+if "private fun WordRibbonGroup(" not in source:
+    source = source.replace(marker, helper + marker, 1)
+
+start = source.index("    EditorToolbar {", source.index("private fun WordToolbar("))
+end = source.index("\\n    }", start) + len("\\n    }")
+new = '''    EditorToolbar {
+        WordRibbonGroup("Riwayat") {
+            ToolbarButton(KernIcons.Undo, "Undo", onClick = vm::undo, enabled = vm.canUndo)
+            ToolbarButton(KernIcons.Redo, "Redo", onClick = vm::redo, enabled = vm.canRedo)
+        }
+        WordRibbonGroup("Huruf") {
+            ToolbarButton(KernIcons.Bold, "Bold", onClick = vm::toggleBold, active = style?.bold == true, enabled = enabled)
+            ToolbarButton(KernIcons.Italic, "Italic", onClick = vm::toggleItalic, active = style?.italic == true, enabled = enabled)
+            ToolbarButton(KernIcons.Underline, "Underline", onClick = vm::toggleUnderline, active = style?.underline == true, enabled = enabled)
+            ToolbarButton(KernIcons.Strikethrough, "Strikethrough", onClick = vm::toggleStrike, active = style?.strike == true, enabled = enabled)
+            ToolbarButton(KernIcons.FontSize, "Font size", onClick = onSize, label = sizeLabel, enabled = enabled)
+            ToolbarButton(KernIcons.FontColor, "Text colour", onClick = onColor, active = style?.colorHex != null, enabled = enabled)
+        }
+        WordRibbonGroup("Paragraf") {
+            ToolbarButton(KernIcons.Text, "Paragraph style", onClick = onStyles, label = kindLabel, enabled = enabled)
+            ToolbarButton(KernIcons.AlignLeft, "Alignment", onClick = onAlign, enabled = enabled)
+            ToolbarButton(KernIcons.Bullet, "Bullet list", onClick = vm::toggleBulletList, active = props?.listType == WordDocument.ListType.BULLET, enabled = enabled)
+            ToolbarButton(KernIcons.NumberedList, "Numbered list", onClick = vm::toggleNumberedList, active = props?.listType == WordDocument.ListType.NUMBER, enabled = enabled)
+            ToolbarButton(KernIcons.IndentIncrease, "Increase indent", onClick = vm::increaseIndent, enabled = enabled)
+            ToolbarButton(KernIcons.IndentDecrease, "Decrease indent", onClick = vm::decreaseIndent, enabled = enabled)
+        }
+    }'''
+source = source[:start] + new + source[end:]
+path.write_text(source)
+PY
+
+grep -q 'private fun WordRibbonGroup' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'WordRibbonGroup("Riwayat")' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'WordRibbonGroup("Huruf")' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'WordRibbonGroup("Paragraf")' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+echo "Applied functional Writer ribbon groups for wide workspaces."

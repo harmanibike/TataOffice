@@ -441,7 +441,7 @@ if import_line not in source:
     import_index = next((i for i, line in enumerate(lines) if line.startswith("import ")), None)
     if import_index is None:
         raise SystemExit("WordEditorScreen: cannot locate Kotlin import section")
-    lines.insert(import_index, import_line + "\\n")
+    lines.insert(import_index, import_line + "\n")
     source = "".join(lines)
 
 helper = '''
@@ -483,7 +483,7 @@ if "private fun WordRibbonGroup(" not in source:
     source = source[:composable_start] + helper + source[composable_start:]
 
 start = source.index("    EditorToolbar {", source.index("private fun WordToolbar("))
-end = source.index("\\n    }", start) + len("\\n    }")
+end = source.index("\n    }", start) + len("\\n    }")
 new = '''    EditorToolbar {
         WordRibbonGroup("Riwayat") {
             ToolbarButton(KernIcons.Undo, "Undo", onClick = vm::undo, enabled = vm.canUndo)

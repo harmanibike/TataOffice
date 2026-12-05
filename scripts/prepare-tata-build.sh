@@ -381,13 +381,13 @@ import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-import_anchor = "import androidx.compose.ui.graphics.Color\\n"
+import_anchor = "import androidx.compose.ui.graphics.Color\n"
 if "import androidx.compose.ui.platform.LocalConfiguration" not in source:
     if source.count(import_anchor) != 1:
         raise SystemExit("KernComponents: cannot locate import insertion point")
     source = source.replace(
         import_anchor,
-        import_anchor + "import androidx.compose.ui.platform.LocalConfiguration\\n",
+        import_anchor + "import androidx.compose.ui.platform.LocalConfiguration\n",
         1,
     )
 
@@ -396,13 +396,13 @@ end = source.find("/** A thin vertical separator", start)
 if start < 0 or end < 0:
     raise SystemExit("KernComponents: cannot locate ToolbarButton block")
 block = source[start:end]
-anchor = "    val colors = KernTheme.colors\\n"
+anchor = "    val colors = KernTheme.colors\n"
 if block.count(anchor) != 1:
     raise SystemExit("KernComponents: expected one ToolbarButton color declaration")
 block = block.replace(
     anchor,
-    anchor + "    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600\\n"
-    + "    val resolvedLabel = label ?: contentDescription?.takeIf { showToolbarLabels }\\n",
+    anchor + "    val showToolbarLabels = LocalConfiguration.current.screenWidthDp >= 600\n"
+    + "    val resolvedLabel = label ?: contentDescription?.takeIf { showToolbarLabels }\n",
     1,
 )
 if block.count("if (label != null)") != 1 or block.count("Text(label,") != 1:

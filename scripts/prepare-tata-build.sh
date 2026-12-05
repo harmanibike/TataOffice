@@ -77,3 +77,114 @@ grep -q 'applicationId = "com.tata.office"' "$GRADLE_FILE"
 grep -q '<string name="app_name">Tata Office</string>' "$STRINGS_FILE"
 grep -q '<string name="browser_title">Tata Office</string>' "$STRINGS_FILE"
 echo "Prepared Tata Office package ID and visible labels in $UPSTREAM."
+
+# Localize the document browser and settings UI while preserving upstream logic.
+python3 - "$UPSTREAM/src/browser/FileBrowserScreen.kt" "$UPSTREAM/src/settings/SettingsScreen.kt" "$UPSTREAM/src/settings/SettingsGroups.kt" <<'PY'
+from pathlib import Path
+import sys
+
+patches = {
+    "FileBrowserScreen.kt": {
+        '"kern"': '"Tata Office"',
+        '"Settings"': '"Pengaturan"',
+        '"Toggle layout"': '"Ubah tampilan"',
+        '"Recent"': '"Terbaru"',
+        '"All files"': '"Semua berkas"',
+        '"Search Documents & Downloads"': '"Cari Dokumen & Unduhan"',
+        '"Clear"': '"Hapus pencarian"',
+        '"All"': '"Semua"',
+        '"Pinned"': '"Disematkan"',
+        '"More"': '"Lainnya"',
+        '"View only"': '"Hanya baca"',
+        '"No matches"': '"Tidak ditemukan"',
+        '"No documents yet"': '"Belum ada dokumen"',
+        '"Storage access needed"': '"Izin penyimpanan diperlukan"',
+        '"Grant access"': '"Berikan izin"',
+        '"Or open a single file"': '"Atau buka satu berkas"',
+        '"Sort by"': '"Urutkan berdasarkan"',
+        '"Tap the active field again to reverse direction."': '"Ketuk pilihan aktif lagi untuk membalik urutan."',
+        '"Oldest first"': '"Terlama"',
+        '"Newest first"': '"Terbaru"',
+        '"A to Z"': '"A sampai Z"',
+        '"Z to A"': '"Z sampai A"',
+        '"Smallest first"': '"Ukuran terkecil"',
+        '"Largest first"': '"Ukuran terbesar"',
+        '"Open file"': '"Buka berkas"',
+        '"Delete file?"': '"Hapus berkas?"',
+        '"Deleted"': '"Berhasil dihapus"',
+        '"Could not delete the file"': '"Berkas tidak dapat dihapus"',
+        '"Delete"': '"Hapus"',
+        '"Cancel"': '"Batal"',
+        '"Unsupported file type"': '"Jenis berkas tidak didukung"',
+        '"Open"': '"Buka"',
+        '"Unpin"': '"Lepas sematan"',
+        '"Pin to top"': '"Sematkan di atas"',
+        '"Share a copy"': '"Bagikan salinan"',
+        '"File info"': '"Info berkas"',
+        '"Close"': '"Tutup"',
+        '"Type"': '"Jenis"',
+        '"Size"': '"Ukuran"',
+        '"Modified"': '"Diubah"',
+        '"Location"': '"Lokasi"',
+    },
+    "SettingsScreen.kt": {
+        '"Back"': '"Kembali"',
+        '"Settings"': '"Pengaturan"',
+        '"Nothing leaves this device"': '"Data tetap di perangkat ini"',
+        '"Kern has zero network permissions. No accounts, no sync, no analytics, ever."': '"Tata Office tidak meminta izin internet. Tanpa akun, sinkronisasi, atau analitik."',
+    },
+    "SettingsGroups.kt": {
+        '"Appearance"': '"Tampilan"',
+        '"Theme"': '"Tema"',
+        '"Applies to this device"': '"Berlaku untuk perangkat ini"',
+        '"Density"': '"Kepadatan"',
+        '"Row height & spacing"': '"Tinggi baris dan jarak"',
+        '"Accent"': '"Aksen"',
+        '"Accent color"': '"Warna aksen"',
+        '"Files & storage"': '"Berkas & penyimpanan"',
+        '"Scan Documents"': '"Pindai folder Dokumen"',
+        '"Scan Downloads"': '"Pindai folder Unduhan"',
+        '"Open files in place"': '"Buka berkas di lokasi asal"',
+        '"No app folder, files never copied"': '"Tanpa folder aplikasi; berkas tidak disalin"',
+        '"Privacy & permissions"': '"Privasi & izin"',
+        '"Network access"': '"Akses internet"',
+        '"Not requested, guaranteed offline"': '"Tidak diminta; dapat digunakan offline"',
+        '"Storage access"': '"Akses penyimpanan"',
+        '"Documents & Downloads (scoped)"': '"Dokumen & Unduhan"',
+        '"Tap to grant all-files access"': '"Ketuk untuk memberi akses semua berkas"',
+        '"NOT GRANTED"': '"BELUM DIBERIKAN"',
+        '"Analytics & telemetry"': '"Analitik & telemetri"',
+        '"None collected"': '"Tidak ada data dikumpulkan"',
+        '"About"': '"Tentang"',
+        '"Version"': '"Versi"',
+        '"Alpha"': '"Alfa"',
+        '"License"': '"Lisensi"',
+        '"Tap to read the full text"': '"Ketuk untuk membaca teks lengkap"',
+        '"Notices"': '"Pemberitahuan"',
+        '"Licences of the open source software in Kern"': '"Lisensi perangkat lunak sumber terbuka yang digunakan"',
+        '"Source code"': '"Kode sumber"',
+        '"PDF engine"': '"Mesin PDF"',
+        '"Light"': '"Terang"',
+        '"Dark"': '"Gelap"',
+        '"Auto"': '"Otomatis"',
+        '"Compact"': '"Ringkas"',
+        '"Cozy"': '"Nyaman"',
+    },
+}
+
+for filename, replacements in patches.items():
+    path = next(Path(p) for p in sys.argv[1:] if Path(p).name == filename)
+    source = path.read_text()
+    for old, new in replacements.items():
+        count = source.count(old)
+        if count < 1:
+            raise SystemExit(f"{filename}: expected at least one {old}, found {count}")
+        source = source.replace(old, new)
+    path.write_text(source)
+PY
+
+grep -q '"Tata Office"' "$UPSTREAM/src/browser/FileBrowserScreen.kt"
+grep -q '"Terbaru"' "$UPSTREAM/src/browser/FileBrowserScreen.kt"
+grep -q '"Pengaturan"' "$UPSTREAM/src/settings/SettingsScreen.kt"
+grep -q '"Tampilan"' "$UPSTREAM/src/settings/SettingsGroups.kt"
+echo "Applied Indonesian browser and settings labels."

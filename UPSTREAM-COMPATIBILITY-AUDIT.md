@@ -3,36 +3,49 @@
 Date: 2026-12-05  
 Branch: `mahay-native`
 
-## Result: Taratasy is not a Word processor
+## Compatibility findings
 
-The Mahay app at `apps/taratasy` is documented by its own upstream README as:
+### Taratasy — NOT suitable for Tata Writer
 
-> The PDF workbench; an open-source, clean-room reimplementation of Adobe Acrobat.
+Upstream's own README identifies Taratasy as a PDF workbench / Acrobat-like application, not a Word processor. Its feature set and crates are PDF-specific. Do not import it as Tata Writer.
 
-Its feature set is centered on reading, editing, organizing, combining, splitting, signing, and securing PDF files. Its Rust workspace contains PDF-specific crates such as `taratasy-engine`, `taratasy-render`, `taratasy-model`, and PDF parsing/rendering dependencies.
+Sources:
+- https://github.com/raantss18/mahay/blob/main/apps/taratasy/README.md
+- https://github.com/raantss18/mahay/blob/main/apps/taratasy/apps/taratasy-android/src/android.rs
+- https://github.com/raantss18/mahay/blob/main/apps/taratasy/crates/ui-egui/Cargo.toml
 
-Relevant upstream source:
-- README: https://github.com/raantss18/mahay/blob/main/apps/taratasy/README.md
-- Android entry point: https://github.com/raantss18/mahay/blob/main/apps/taratasy/apps/taratasy-android/src/android.rs
-- UI crate manifest: https://github.com/raantss18/mahay/blob/main/apps/taratasy/crates/ui-egui/Cargo.toml
+It may only be considered later as a separate PDF utility if Tata Office scope expands.
 
-Therefore **Taratasy must not be treated as Tata Writer**. It may be considered later as an optional PDF tool only if Tata Office scope expands, but it does not satisfy the required Word-processing editor.
+### Tabilao — spreadsheet candidate
 
-## Android integration facts confirmed
+Upstream's README describes Tabilao as a native spreadsheet / Excel-style application. It documents formulas, formatting, charts, PivotTables, and XLSX import/export. Its workspace includes spreadsheet-specific crates such as `tabilao-formula`, `tabilao-calc`, `tabilao-xlsx`, and `tabilao-engine`.
 
-The Taratasy Android library exports an `android_main` entry point, initializes `mahay_android`, creates native options, and starts its own `eframe::run_native` loop. It wraps `TaratasyApp` in a private `Shell` implementing `eframe::App`.
+Source: https://github.com/raantss18/mahay/blob/main/apps/tabilao/README.md
 
-This is not a reusable Writer module. A single Tata host would require a real app-boundary refactor, and the PDF-specific engine would still not become a DOCX word processor through that refactor.
+This is a plausible Tata Sheets candidate, subject to checking Android entry point, actual XLSX feature coverage, build, and device testing.
+
+### Seho — presentation candidate
+
+Upstream's README describes Seho as a PowerPoint-style presentation editor. It documents slide editing, themes, layouts, shapes, pictures, tables, charts, transitions, animations, and PPTX open/save. Its README labels the project early development / alpha.
+
+Source: https://github.com/raantss18/mahay/blob/main/apps/seho/README.md
+
+This is a plausible Tata Slides candidate, subject to checking Android entry point, actual PPTX feature coverage, build, and device testing.
+
+## Android integration facts
+
+Taratasy's Android library exports an `android_main` entry point, initializes `mahay_android`, creates native options, and starts its own `eframe::run_native` loop. It wraps `TaratasyApp` in a private `Shell` implementing `eframe::App`.
+
+Tabilao and Seho are also separate Rust workspaces with their own app/UI crates and Android packaging. The three modules must not be assumed to be embeddable just because they share egui/eframe. Each Android entry point, JNI symbol, event loop, native activity shell, file picker, clipboard, persistence, and recovery lifecycle must be audited before any combined-host implementation.
 
 ## Decision
 
-- Do not import Taratasy as Tata Writer.
-- Do not label PDF editing as Word processing.
-- Keep the current Tata Office starter and `main` branch unchanged.
-- Continue checking the actual upstream purpose and licensing of Tabilao and Seho before assigning them as Sheets and Slides.
-- Find a separate, lightweight, offline-capable Word-processing engine/project with genuine DOCX editing support for Tata Writer.
-- Verify document formats, Android embedding feasibility, dependencies, license, APK impact, and real-device behavior before selecting any upstream project.
+- Do not use Taratasy as Tata Writer.
+- Tabilao remains a candidate for Tata Sheets.
+- Seho remains a candidate for Tata Slides.
+- Writer remains unresolved; select a genuine offline Word-processing project/engine with DOCX editing.
+- Do not import source or claim a combined APK until the shared-host architecture is proven.
 
 ## Current project status
 
-No Mahay editor source has been imported into Tata Office. No combined APK has been built. The existing Kotlin/Compose starter remains a prototype shell, not a functional Office suite.
+No Mahay editor source has been imported into Tata Office. No combined APK has been built. The existing Kotlin/Compose starter remains a prototype shell; its Writer screen edits plain text and saves `.txt`, not DOCX.

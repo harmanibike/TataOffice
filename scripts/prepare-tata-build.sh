@@ -819,3 +819,164 @@ grep -q 'color = if (selected) hue else colors.textMid' "$UPSTREAM/src/shared/ui
 grep -q 'SolidColor(hue)' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
 grep -q 'subtitleColor = if (dirty) hue else null' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
 echo "Applied minimalist light spreadsheet canvas and green format accents."
+
+
+# Seventh increment: Writer document canvas and action bar. Preserve the existing
+# rich-text editing engine while giving the page a centered A4-width paper surface,
+# visible margins, and a compact top action bar with real document sharing.
+python3 - "$UPSTREAM/src/editors/word/WordEditorScreen.kt" "$UPSTREAM/src/editors/word/WordEditorViewModel.kt" <<'PY'
+from pathlib import Path
+import sys
+
+screen_path, vm_path = map(Path, sys.argv[1:])
+screen = screen_path.read_text()
+vm = vm_path.read_text()
+
+def add_import(source: str, anchor: str, line: str, label: str) -> str:
+    if line in source:
+        return source
+    if source.count(anchor) != 1:
+        raise SystemExit(f"Writer UI: cannot locate {label} import anchor")
+    return source.replace(anchor, anchor + line + "\n", 1)
+
+# Screen imports and local state for the two actual canvas modes.
+screen = add_import(screen, "import androidx.compose.foundation.layout.width\n",
+                    "import androidx.compose.foundation.layout.widthIn", "widthIn")
+screen = add_import(screen, "import androidx.compose.material3.Text\n",
+                    "import androidx.compose.material3.DropdownMenu", "DropdownMenu")
+screen = add_import(screen, "import androidx.compose.material3.DropdownMenu\n",
+                    "import androidx.compose.material3.DropdownMenuItem", "DropdownMenuItem")
+screen = add_import(screen, "import androidx.compose.ui.unit.TextUnit\n",
+                    "import androidx.compose.ui.unit.Dp", "Dp")
+screen = add_import(screen, "import androidx.compose.ui.unit.sp\n",
+                    "import androidx.compose.ui.platform.LocalContext", "LocalContext")
+
+anchor = '    var showAlign by remember { mutableStateOf(false) }\n'
+if screen.count(anchor) != 1:
+    raise SystemExit("Writer UI: cannot locate alignment sheet state")
+screen = screen.replace(anchor, anchor + '''    var printLayout by remember { mutableStateOf(true) }
+    var mobileView by remember { mutableStateOf(false) }
+    var showMoreActions by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+''', 1)
+
+anchor = '''        find = vm,
+        toolbar = {
+'''
+replacement = '''        find = vm,
+        extraActions = {
+            KernIconButton(KernIcons.Undo, "Undo", onClick = vm::undo, enabled = vm.canUndo)
+            KernIconButton(KernIcons.Redo, "Redo", onClick = vm::redo, enabled = vm.canRedo)
+            KernIconButton(
+                KernIcons.Page,
+                "Print Layout",
+                onClick = { printLayout = true; mobileView = false },
+                active = printLayout,
+            )
+            KernIconButton(
+                KernIcons.Grid,
+                "Mobile View",
+                onClick = { mobileView = true; printLayout = false },
+                active = mobileView,
+            )
+            KernIconButton(KernIcons.Share, "Share", onClick = { vm.share(context) })
+            Box {
+                KernIconButton(KernIcons.More, "More actions", onClick = { showMoreActions = true })
+                DropdownMenu(
+                    expanded = showMoreActions,
+                    onDismissRequest = { showMoreActions = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Print Layout") },
+                        onClick = { printLayout = true; mobileView = false; showMoreActions = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mobile View") },
+                        onClick = { mobileView = true; printLayout = false; showMoreActions = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share document") },
+                        onClick = { showMoreActions = false; vm.share(context) },
+                    )
+                }
+            }
+        },
+        toolbar = {
+'''
+if screen.count(anchor) != 1:
+    raise SystemExit("Writer UI: cannot locate EditorChrome action slot")
+screen = screen.replace(anchor, replacement, 1)
+
+screen = screen.replace(
+    'WordPage(vm, hue, modifier.fillMaxSize())',
+    'WordPage(vm, hue, printLayout && !mobileView, modifier.fillMaxSize())',
+    1,
+)
+if screen.count('WordPage(vm, hue, printLayout && !mobileView') != 1:
+    raise SystemExit("Writer UI: failed to pass page layout mode")
+
+# Constrain the white page to A4's approximate 595dp width in Print Layout.
+# Mobile View uses the full available width while preserving editable margins.
+screen = screen.replace(
+    'private fun WordPage(vm: WordEditorViewModel, hue: Color, modifier: Modifier) {',
+    'private fun WordPage(vm: WordEditorViewModel, hue: Color, printLayout: Boolean, modifier: Modifier) {',
+    1,
+)
+old = '''            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+'''
+new = '''            modifier = Modifier
+                .widthIn(max = if (printLayout) 595.dp else Dp.Infinity)
+                .fillMaxSize()
+                .align(Alignment.CenterHorizontally)
+                .background(if (colors.dark) colors.raised else Color.White)
+                .padding(horizontal = if (printLayout) 0.dp else 8.dp, vertical = 16.dp),
+'''
+if screen.count(old) != 1:
+    raise SystemExit("Writer UI: expected one Word page LazyColumn modifier")
+screen = screen.replace(old, new, 1)
+# Print Layout retains visible paper margins; Mobile View reduces side padding.
+screen = screen.replace(
+    '.padding(horizontal = 26.dp),',
+    '.padding(horizontal = if (printLayout) 26.dp else 14.dp),',
+)
+screen = screen.replace(
+    '.padding(top = 28.dp, start = 26.dp, end = 26.dp),',
+    '.padding(top = 28.dp, start = if (printLayout) 26.dp else 14.dp, end = if (printLayout) 26.dp else 14.dp),',
+)
+screen = screen.replace(
+    '.padding(bottom = 28.dp, start = 26.dp, end = 26.dp),',
+    '.padding(bottom = 28.dp, start = if (printLayout) 26.dp else 14.dp, end = if (printLayout) 26.dp else 14.dp),',
+)
+screen_path.write_text(screen)
+
+# Share the currently opened document through Android's native share sheet.
+vm = add_import(vm, "import android.app.Application\n",
+                "import android.content.Context", "Context")
+vm = add_import(vm, "import android.content.Context\n",
+                "import android.content.Intent", "Intent")
+anchor = "    fun start(routeArgument: String?) {\n"
+if vm.count(anchor) != 1:
+    raise SystemExit("Writer UI: cannot locate ViewModel start method")
+share_method = '''    fun share(context: Context) {
+        val current = uri ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = context.contentResolver.getType(current)
+                ?: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            putExtra(Intent.EXTRA_STREAM, current)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Bagikan dokumen"))
+    }
+
+'''
+vm = vm.replace(anchor, share_method + anchor, 1)
+vm_path.write_text(vm)
+PY
+
+grep -q 'WordPage(vm, hue, printLayout && !mobileView' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'widthIn(max = if (printLayout) 595.dp else Dp.Infinity)' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'KernIconButton(KernIcons.Share, "Share", onClick = { vm.share(context) })' "$UPSTREAM/src/editors/word/WordEditorScreen.kt"
+grep -q 'fun share(context: Context)' "$UPSTREAM/src/editors/word/WordEditorViewModel.kt"
+echo "Applied Writer A4 paper canvas, mobile/print layout modes, and native share action."

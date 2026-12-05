@@ -1,4 +1,4 @@
-name: Kern upstream baseline build
+name: Tata Office native build
 
 on:
   push:
@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  baseline:
-    name: Build pinned Kern Android source
+  build:
+    name: Build Tata Office from pinned Kern source
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Tata Office with pinned upstream submodule
@@ -29,24 +29,25 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Verify pinned upstream revision
+      - name: Verify pinned upstream revision and licence
         shell: bash
         run: |
           test "$(git -C kern-upstream rev-parse HEAD)" = "f3530e84337695b8fcd18280b4c621edc3febf0b"
           test -f kern-upstream/LICENSE
           grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" kern-upstream/LICENSE
 
-      # First pass validates the Android/Kotlin app build. The upstream PDF
-      # bridge is intentionally not compiled in this baseline; PDF native
-      # packaging will be evaluated separately before any feature pruning.
-      - name: Build upstream debug APK
+      - name: Apply Tata Office package and app labels
+        run: bash scripts/prepare-tata-build.sh
+
+      # PDF native bridge packaging is still excluded from this first Tata build.
+      - name: Build Tata Office debug APK
         working-directory: kern-upstream
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload baseline APK
+      - name: Upload Tata Office APK
         uses: actions/upload-artifact@v4
         with:
-          name: kern-upstream-baseline-debug
+          name: tata-office-debug
           path: kern-upstream/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

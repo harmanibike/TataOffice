@@ -308,3 +308,71 @@ PY
 grep -q 'val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt"
 grep -q 'SlideEditor(vm, hue, wideWorkspace' "$UPSTREAM/src/editors/pptx/PptEditorScreen.kt"
 echo "Applied first width-adaptive Slides workspace increment."
+
+
+# Second adaptive-layout increment: Writer and Sheets expose their command strip
+# as a top ribbon on wide windows and retain the compact bottom toolbar on phones.
+python3 - "$UPSTREAM/src/shared/ui/EditorChrome.kt" "$UPSTREAM/src/shared/ui/GridEditorScreen.kt" <<'PY'
+from pathlib import Path
+import sys
+
+chrome = Path(sys.argv[1])
+source = chrome.read_text()
+if "import androidx.compose.ui.platform.LocalConfiguration" not in source:
+    anchor = "import androidx.compose.ui.graphics.Color\n"
+    if source.count(anchor) != 1:
+        raise SystemExit("EditorChrome: cannot locate import insertion point")
+    source = source.replace(anchor, anchor + "import androidx.compose.ui.platform.LocalConfiguration\n", 1)
+
+anchor = "    val colors = KernTheme.colors\n"
+if source.count(anchor) != 1:
+    raise SystemExit("EditorChrome: expected one colors declaration")
+source = source.replace(anchor, anchor + "    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600\n", 1)
+
+anchor = "            find?.let { FindBar(it) }\n            }\n        },\n        bottomBar = { toolbar?.invoke() },\n"
+replacement = "            find?.let { FindBar(it) }\n            if (wideWorkspace) toolbar?.invoke()\n            }\n        },\n        bottomBar = { if (!wideWorkspace) toolbar?.invoke() },\n"
+if source.count(anchor) != 1:
+    raise SystemExit("EditorChrome: expected top/bottom toolbar slots exactly once")
+source = source.replace(anchor, replacement, 1)
+chrome.write_text(source)
+
+grid = Path(sys.argv[2])
+source = grid.read_text()
+if "import androidx.compose.ui.platform.LocalConfiguration" not in source:
+    anchor = "import androidx.compose.ui.platform.LocalDensity\n"
+    if source.count(anchor) != 1:
+        raise SystemExit("GridEditorScreen: cannot locate import insertion point")
+    source = source.replace(anchor, anchor + "import androidx.compose.ui.platform.LocalConfiguration\n", 1)
+
+anchor = "    val zoom = rememberZoomState()\n"
+if source.count(anchor) != 1:
+    raise SystemExit("GridEditorScreen: expected one zoom state declaration")
+source = source.replace(anchor, anchor + "    val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600\n", 1)
+
+toolbar = """                    EditorToolbar {
+                        ToolbarButton(KernIcons.Undo, "Undo", onClick = {}, enabled = false)
+                        ToolbarButton(KernIcons.Redo, "Redo", onClick = {}, enabled = false)
+                        ToolbarSeparator()
+                        ToolbarButton(KernIcons.Plus, "Insert row", onClick = onAddRow, label = "Row")
+                        ToolbarButton(KernIcons.Plus, "Insert column", onClick = onAddColumn, label = "Col")
+                        ToolbarSeparator()
+                        ToolbarButton(KernIcons.Sort, "Sort", onClick = {}, enabled = false)
+                        ToolbarButton(KernIcons.Filter, "Filter", onClick = {}, enabled = false)
+                    }
+"""
+if source.count(toolbar) != 1:
+    raise SystemExit("GridEditorScreen: expected the grid command strip exactly once")
+source = source.replace(toolbar, "                    if (!wideWorkspace) {\n" + toolbar + "                    }\n", 1)
+
+anchor = "                else -> Column(Modifier.fillMaxSize()) {\n                    val revealKey"
+replacement = "                else -> Column(Modifier.fillMaxSize()) {\n                    if (wideWorkspace) {\n" + toolbar + "                    }\n                    val revealKey"
+if source.count(anchor) != 1:
+    raise SystemExit("GridEditorScreen: expected content column anchor exactly once")
+source = source.replace(anchor, replacement, 1)
+grid.write_text(source)
+PY
+
+grep -q 'val wideWorkspace = LocalConfiguration.current.screenWidthDp >= 600' "$UPSTREAM/src/shared/ui/EditorChrome.kt"
+grep -q 'bottomBar = { if (!wideWorkspace) toolbar?.invoke() }' "$UPSTREAM/src/shared/ui/EditorChrome.kt"
+grep -q 'if (wideWorkspace)' "$UPSTREAM/src/shared/ui/GridEditorScreen.kt"
+echo "Applied width-adaptive Writer and Sheets command-strip placement."

@@ -112,3 +112,21 @@ The preparation script now groups the existing Sheets command strip into:
 - **Data** — Sort and Filter remain disabled because the pinned upstream editor has no wired actions.
 
 The groups are intended to appear as labeled sections on wide windows and retain the compact sequence on phones. This patch must not be called build-verified until Actions run [47479215130](https://github.com/harmanibike/TataOffice/actions/runs/47479215130) completes successfully. The existing disabled actions are intentionally not presented as functional.
+
+
+## Sixth implementation increment — Writer document canvas and action bar
+
+Commit: `1e5b66487370f859858616b5aa4ccc15881dc327`.
+
+The CI preparation script now extends Writer's existing editor chrome with:
+- Undo and Redo actions in the top action area, connected to the Writer ViewModel.
+- Print Layout and Mobile View switches. Print Layout constrains the editable paper canvas to an A4-like width (595 dp); Mobile View uses the available width and tighter horizontal margins.
+- Native Android Share using the currently opened document URI and the system Sharesheet.
+- An overflow menu that repeats the view switches and Share action.
+- A white page surface in light theme, with document margins retained in Print Layout.
+
+The existing shared top bar already supplies Back, document title, Find, Save, and Export. The editable paragraph remains a Compose text field, so the normal blinking insertion cursor is retained.
+
+Validation: GitHub Actions run [47481379554](https://github.com/harmanibike/TataOffice/actions/runs/47481379554) completed successfully, including source preparation, Kotlin/Gradle debug APK compilation, and artifact upload. Artifact `tata-office-debug` was uploaded on 2026-12-05 (32,521,925 bytes; expires 2026-12-19).
+
+Important limitation: this is an A4-width continuous canvas, not yet true paginated A4 print layout. Automatic page breaks, page numbering, configurable paper size/orientation/margins, and print preview still require implementation. CI success does not replace on-device UI testing.
